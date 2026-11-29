@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.2] - 2026-11-30
+### Fixed
+- **Virtual Speaker Detection (Windows, Linux & macOS)**:
+  - Strictly prefer stereo `CABLE Input` / `AirSpeaker Virtual Speaker` / `BlackHole 2ch` over `CABLE In 16ch` / `BlackHole 16ch` DAW endpoints, and show an actionable 1-line hint if `CABLE In 16ch` is selected as default.
+  - Prevent duplicate `AirSpeaker_Sink` creation on Linux by checking `pactl list short sinks` before loading `module-null-sink`.
+- **UI & Help**:
+  - Renamed `? Help` button to `? How to Use` on PC.
+
 ## [1.1.2] - 2026-11-30
 ### Changed
 - **Automated Virtual Speaker Provisioning**:

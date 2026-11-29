@@ -579,7 +579,7 @@ class AirSpeakerApp:
         ).pack(side="left", padx=8, pady=4)
 
         StudioButton(
-            title_frame, text="? Help", bg=BTN_BG, fg=PRIMARY,
+            title_frame, text="? How to Use", bg=BTN_BG, fg=PRIMARY,
             font=FONT_MONO_BOLD, relief="ridge", bd=1, padx=6, pady=2,
             command=self._show_help_dialog
         ).pack(side="right", padx=6)
@@ -1521,9 +1521,15 @@ class AirSpeakerApp:
         devs = detect_virtual_devices()
         virt = [d for d in devs if d.get("is_virtual")]
         has_as_virt = any(d.get("is_airspeaker_virtual") for d in devs)
+        default_is_16ch = any(
+            d.get("is_default") and ("16ch" in (d.get("name") or "").lower() or "cable in 16" in (d.get("name") or "").lower())
+            for d in devs
+        )
 
         if hasattr(self, "virt_status_label"):
-            if has_as_virt:
+            if has_as_virt and default_is_16ch:
+                self.virt_status_label.config(text='⚠ Switch Windows output from "CABLE In 16ch" to "CABLE Input"', fg="#FFB300")
+            elif has_as_virt:
                 self.virt_status_label.config(text=f"✔ {AIRSPEAKER_VIRTUAL_SPEAKER_NAME}: Active & Ready", fg=ACCENT)
             elif virt:
                 names = ", ".join(d["name"] for d in virt[:2])
@@ -1532,7 +1538,11 @@ class AirSpeakerApp:
                 self.virt_status_label.config(text="⚠ AirSpeaker Virtual Speaker not installed yet", fg="#FFB300")
 
         if hasattr(self, "serve_vs_status_lbl"):
-            if has_as_virt:
+            if has_as_virt and default_is_16ch:
+                self.serve_vs_status_lbl.config(text='⚠ Switch Windows output to "CABLE Input" (not 16ch)', fg="#FFB300")
+                self.serve_vs_create_btn.pack_forget()
+                self.serve_vs_chk.pack(side="left", padx=4)
+            elif has_as_virt:
                 self.serve_vs_status_lbl.config(text="✔ Virtual Speaker Ready", fg=ACCENT)
                 self.serve_vs_create_btn.pack_forget()
                 self.serve_vs_chk.pack(side="left", padx=4)

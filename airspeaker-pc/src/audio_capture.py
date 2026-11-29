@@ -360,11 +360,14 @@ def find_airspeaker_virtual_loopback() -> Optional[dict]:
     """
     for dev in list_loopback_devices():
         name_low = (dev.get("name") or "").lower()
+        if "16ch" in name_low or "cable in 16" in name_low:
+            continue
         if (
             "airspeaker virtual speaker" in name_low
             or "airspeaker_sink.monitor" in name_low
             or "airspeaker virtual" in name_low
             or "cable input" in name_low
+            or "blackhole 2ch" in name_low
         ):
             return dev
     return None

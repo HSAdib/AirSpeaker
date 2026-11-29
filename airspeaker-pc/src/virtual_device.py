@@ -58,12 +58,21 @@ _VIRTUAL_KEYWORDS = [
 
 
 def is_airspeaker_virtual_name(name: str) -> bool:
-    """Return True if the device name belongs to AirSpeaker's own virtual output device."""
+    """
+    Return True if the device name belongs to AirSpeaker's own virtual output device
+    or a valid stereo virtual speaker (CABLE Input, AirSpeaker_Sink, BlackHole 2ch).
+    Excludes 16ch DAW endpoints like 'CABLE In 16ch' or 'BlackHole 16ch'.
+    """
     low = (name or "").lower()
+    if "16ch" in low or "cable in 16" in low:
+        return False
     return (
         AIRSPEAKER_VIRTUAL_SPEAKER_NAME.lower() in low
         or AIRSPEAKER_LINUX_SINK_NAME.lower() in low
         or "airspeaker virtual" in low
+        or "cable input" in low
+        or "blackhole 2ch" in low
+        or ("multi-output" in low and "blackhole" in low)
     )
 
 
@@ -150,11 +159,14 @@ def setup_linux_virtual_audio() -> Tuple[bool, str]:
         return False, "pactl not found. Please install 'pulseaudio-utils' or 'pipewire-pulse'."
 
     try:
-        existing = subprocess.run(
+        existing_sinks = subprocess.run(
+            ["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=3, env=clean_subprocess_env()
+        ).stdout
+        existing_mods = subprocess.run(
             ["pactl", "list", "short", "modules"], capture_output=True, text=True, timeout=3, env=clean_subprocess_env()
         ).stdout
 
-        if f"sink_name={AIRSPEAKER_LINUX_SINK_NAME}" not in existing:
+        if AIRSPEAKER_LINUX_SINK_NAME.lower() not in existing_sinks.lower() and f"sink_name={AIRSPEAKER_LINUX_SINK_NAME}" not in existing_mods:
             res = subprocess.run([
                 "pactl", "load-module", "module-null-sink",
                 f"sink_name={AIRSPEAKER_LINUX_SINK_NAME}",
@@ -500,7 +512,7 @@ def _discover_vbcable_download_urls() -> List[str]:
         req = urllib.request.Request(
             VBCABLE_PAGE_URL,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.2",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.2.2",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
         )
@@ -534,7 +546,7 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.2",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.2.2",
                     "Referer": VBCABLE_PAGE_URL,
                 },
             )

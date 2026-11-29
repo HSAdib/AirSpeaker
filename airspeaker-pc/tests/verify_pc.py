@@ -1839,7 +1839,7 @@ def test_v112_settings_and_auto_provision() -> None:
         import version
         import virtual_device
 
-        assert version.APP_VERSION == "1.1.2", f"Expected 1.1.2, got {version.APP_VERSION}"
+        assert version.APP_VERSION == "1.2.2", f"Expected 1.2.2, got {version.APP_VERSION}"
         assert "virtual_driver_auto_provisioned" in config._DEFAULTS, "Missing virtual_driver_auto_provisioned default"
         assert callable(getattr(virtual_device, "is_process_elevated", None)), "Missing is_process_elevated()"
         assert callable(getattr(virtual_device, "has_airspeaker_virtual_speaker", None)), "Missing has_airspeaker_virtual_speaker()"
@@ -2016,6 +2016,16 @@ class RegressionFixesTest(unittest.TestCase):
 
         self.assertTrue(audio_output.is_bluetooth_device_name("bluez_output.AA_BB_CC_DD_EE_FF.a2dp-sink"))
         self.assertFalse(audio_output.is_bluetooth_device_name("Realtek High Definition Audio"))
+
+    # 5. Virtual speaker stereo preference (CABLE Input / BlackHole 2ch over 16ch)
+    def test_virtual_speaker_stereo_preference(self):
+        import virtual_device
+
+        self.assertTrue(virtual_device.is_airspeaker_virtual_name("CABLE Input (VB-Audio Virtual Cable)"))
+        self.assertFalse(virtual_device.is_airspeaker_virtual_name("CABLE In 16ch (VB-Audio Virtual Cable)"))
+        self.assertTrue(virtual_device.is_airspeaker_virtual_name("BlackHole 2ch"))
+        self.assertFalse(virtual_device.is_airspeaker_virtual_name("BlackHole 16ch"))
+        self.assertTrue(virtual_device.is_airspeaker_virtual_name("AirSpeaker_Sink"))
 
 
 def main() -> None:
