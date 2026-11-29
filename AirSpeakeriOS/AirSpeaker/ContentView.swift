@@ -1496,6 +1496,359 @@ struct SettingsStudioTab: View {
     }
 }
 
+struct ServerPickerCardView: View {
+    @ObservedObject var engine: AirSpeakerEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("AVAILABLE SERVERS")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(M3.primary)
+                Spacer()
+                let isConn = (engine.selectedServerIp != nil && !engine.selectedServerIp!.isEmpty)
+                let hintText: String = {
+                    if isConn {
+                        return "✔ Connected: \(engine.connectedServerName) (\(engine.selectedServerIp!))"
+                    } else if engine.discoveredServers.count == 1 {
+                        return "1 server found on Wi-Fi — tap Connect"
+                    } else if engine.discoveredServers.count > 1 {
+                        return "\(engine.discoveredServers.count) servers on Wi-Fi — tap Connect"
+                    } else {
+                        return "Scanning Wi-Fi for available servers..."
+                    }
+                }()
+                Text(hintText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(isConn ? M3.primary : M3.onSurfaceVariant)
+                if isConn {
+                    Button(action: {
+                        engine.clearSelectedServer()
+                    }) {
+                        Text("DISCONNECT")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 1.0, green: 0.45, blue: 0.45))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(white: 0.15))
+                            .cornerRadius(10)
+                    }
+                }
+                Button(action: {
+                    engine.broadcastBeacon()
+                }) {
+                    Text("↻ SCAN")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(M3.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(white: 0.15))
+                        .cornerRadius(10)
+                }
+            }
+
+            if engine.discoveredServers.isEmpty {
+                Text("No servers detected yet on Wi-Fi")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(M3.onSurfaceVariant)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(engine.discoveredServers) { server in
+                    let isCurrent = (server.ip == engine.selectedServerIp)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(server.hostname) (\(server.ip))")
+                                .font(.system(size: 12, weight: isCurrent ? .bold : .regular, design: .monospaced))
+                                .foregroundColor(isCurrent ? M3.primary : M3.onSurface)
+                            Text("Port \(server.port) • \(server.serving ? "Streaming Audio" : "Idle")")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(M3.onSurfaceVariant)
+                        }
+                        Spacer()
+                        Button(action: {
+                            engine.selectServer(ip: server.ip, manual: true)
+                        }) {
+                            Text(isCurrent ? "CONNECTED" : "CONNECT")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(isCurrent ? M3.onSurfaceVariant : M3.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isCurrent ? Color.gray : M3.primary, lineWidth: 1))
+                        }
+                        .disabled(isCurrent)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(10)
+        .background(M3.surface)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(white: 0.2), lineWidth: 1))
+    }
+}
+
+// MARK: - Live Delay Graph View (Canvas)
+struct LiveDelayGraphView: View {
+    let history: [Double]
+    let targetMs: Double
+    let currentBufMs: Double
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                let estTotal = Int(currentBufMs + 35.0)
+                Text(String(format: "BUF: %.1f ms | EST: ~%d ms | TGT: %.0f ms", currentBufMs, estTotal, targetMs))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(M3.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                let maxMs: Double = max(160.0, targetMs + 40.0)
+
+                ZStack {
+                    M3.surfaceLow
+
+                    // Grid lines at 40, 80, 120 ms
+                    Path { path in
+                        let gridSteps = maxMs > 160.0 ? [40.0, 80.0, 120.0, 160.0, 200.0] : [40.0, 80.0, 120.0]
+                        for ms in gridSteps where ms < maxMs {
+                            let y = CGFloat(h - (ms / maxMs) * h)
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: w, y: y))
+                        }
+                    }
+                    .stroke(Color(white: 0.15), lineWidth: 1)
+
+                    // Dashed target line
+                    Path { path in
+                        let targetY = CGFloat(h - (min(targetMs, maxMs) / maxMs) * h)
+                        path.move(to: CGPoint(x: 0, y: targetY))
+                        path.addLine(to: CGPoint(x: w, y: targetY))
+                    }
+                    .stroke(Color(white: 0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+                    // Buffer curve
+                    if history.count > 1 {
+                        Path { path in
+                            let step = w / CGFloat(max(1, history.count - 1))
+                            for (idx, val) in history.enumerated() {
+                                let x = CGFloat(idx) * step
+                                let clamped = min(max(val, 0.0), maxMs)
+                                let y = CGFloat(h - (clamped / maxMs) * h)
+                                if idx == 0 {
+                                    path.move(to: CGPoint(x: x, y: y))
+                                } else {
+                                    path.addLine(to: CGPoint(x: x, y: y))
+                                }
+                            }
+                        }
+                        .stroke(currentBufMs > targetMs + 20.0 ? Color(red: 1.0, green: 0.53, blue: 0.0) : M3.tertiary, lineWidth: 2)
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
+            }
+            .frame(height: 80)
+        }
+    }
+}
+
+// MARK: - Reusable Monospace UI Components
+struct RadioChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: isSelected ? .bold : .regular, design: .monospaced))
+                .foregroundColor(isSelected ? M3.tertiary : Color(white: 0.6))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(isSelected ? Color(red: 0.06, green: 0.13, blue: 0.06) : Color(white: 0.05))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSelected ? M3.tertiary : Color(white: 0.2), lineWidth: 1))
+        }
+    }
+}
+
+struct RadioLine: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(isSelected ? "[●]" : "[○]")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(isSelected ? M3.tertiary : Color(white: 0.5))
+
+                Text(title)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(isSelected ? .white : Color(white: 0.7))
+                Spacer()
+            }
+        }
+    }
+}
+
+struct TelemetryRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(Color(white: 0.55))
+            Spacer()
+            Text(value)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+        }
+    }
+}
+
+// MARK: - Target Buffer Control Section (Reusable across tabs)
+struct TargetBufferControlSection: View {
+    @ObservedObject var engine: AirSpeakerEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("STABILITY / DELAY BUFFER:")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+
+            HStack(spacing: 4) {
+                RadioChip(title: "20 ms (Low)", isSelected: engine.bufferMode == "LOW") {
+                    engine.bufferMode = "LOW"
+                    engine.bufferTargetMs = 20
+                    engine.sendConfigSync()
+                }
+                RadioChip(title: "40 ms (Med)", isSelected: engine.bufferMode == "MEDIUM") {
+                    engine.bufferMode = "MEDIUM"
+                    engine.bufferTargetMs = 40
+                    engine.sendConfigSync()
+                }
+                RadioChip(title: "80 ms (High)", isSelected: engine.bufferMode == "HIGH") {
+                    engine.bufferMode = "HIGH"
+                    engine.bufferTargetMs = 80
+                    engine.sendConfigSync()
+                }
+                RadioChip(title: "Auto", isSelected: engine.bufferMode == "AUTO") {
+                    engine.bufferMode = "AUTO"
+                    engine.sendConfigSync()
+                }
+                RadioChip(title: "Custom", isSelected: engine.bufferMode == "CUSTOM") {
+                    engine.bufferMode = "CUSTOM"
+                    engine.sendConfigSync()
+                }
+            }
+
+            HStack {
+                Text("TARGET BUFFER:")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Color(white: 0.6))
+                Spacer()
+                Text("\(engine.bufferTargetMs) ms")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { Double(engine.bufferTargetMs) },
+                    set: { newVal in
+                        engine.bufferTargetMs = Int(round(newVal))
+                        engine.bufferMode = "CUSTOM"
+                        engine.scheduleConfigSync(delaySeconds: 0.08)
+                    }
+                ),
+                in: 10.0...200.0,
+                step: 5.0,
+                onEditingChanged: { isEditing in
+                    engine.markSliderEditingChanged(isEditing)
+                }
+            )
+            .accentColor(.white)
+        }
+    }
+}
+
+// MARK: - Studio 5-Band Equalizer Sheet View
+struct LiveDelayGraphView: View {
+    let history: [Double]
+    let targetMs: Double
+    let currentBufMs: Double
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                let estTotal = Int(currentBufMs + 35.0)
+                Text(String(format: "BUF: %.1f ms | EST: ~%d ms | TGT: %.0f ms", currentBufMs, estTotal, targetMs))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(M3.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                let maxMs: Double = max(160.0, targetMs + 40.0)
+
+                ZStack {
+                    M3.surfaceLow
+
+                    // Grid lines at 40, 80, 120 ms
+                    Path { path in
+                        let gridSteps = maxMs > 160.0 ? [40.0, 80.0, 120.0, 160.0, 200.0] : [40.0, 80.0, 120.0]
+                        for ms in gridSteps where ms < maxMs {
+                            let y = CGFloat(h - (ms / maxMs) * h)
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: w, y: y))
+                        }
+                    }
+                    .stroke(Color(white: 0.15), lineWidth: 1)
+
+                    // Dashed target line
+                    Path { path in
+                        let targetY = CGFloat(h - (min(targetMs, maxMs) / maxMs) * h)
+                        path.move(to: CGPoint(x: 0, y: targetY))
+                        path.addLine(to: CGPoint(x: w, y: targetY))
+                    }
+                    .stroke(Color(white: 0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+                    // Buffer curve
+                    if history.count > 1 {
+                        Path { path in
+                            let step = w / CGFloat(max(1, history.count - 1))
+                            for (idx, val) in history.enumerated() {
+                                let x = CGFloat(idx) * step
+                                let clamped = min(max(val, 0.0), maxMs)
+                                let y = CGFloat(h - (clamped / maxMs) * h)
+                                if idx == 0 {
+                                    path.move(to: CGPoint(x: x, y: y))
+                                } else {
+                                    path.addLine(to: CGPoint(x: x, y: y))
+                                }
+                            }
+                        }
+                        .stroke(currentBufMs > targetMs + 20.0 ? Color(red: 1.0, green: 0.53, blue: 0.0) : M3.tertiary, lineWidth: 2)
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
+            }
+            .frame(height: 80)
+        }
+    }
+}
+
+// MARK: - Reusable Monospace UI Components
 struct RadioChip: View {
     let title: String
     let isSelected: Bool
