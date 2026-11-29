@@ -50,6 +50,9 @@ _DEFAULTS: Dict[str, Any] = {
     "config_rev": 1,
     "eq_settings": {},
     "skipped_update_id": "",
+    "use_virtual_speaker": False,
+    "previous_default_output_id": "",
+    "virtual_output_active": False,
 }
 
 

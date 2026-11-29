@@ -15,15 +15,25 @@ import urllib.request
 import webbrowser
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from config import clean_subprocess_env
+from config import clean_subprocess_env, save as save_config
 
 logger = logging.getLogger(__name__)
 
+_IS_WIN = sys.platform.startswith("win")
 _IS_LINUX = sys.platform.startswith("linux")
 _IS_MAC = (sys.platform == "darwin")
-VBCABLE_URL = "https://download.vb-audio.com/Download_DIR/VBCABLE_Driver_Pack43.zip"
+
+AIRSPEAKER_VIRTUAL_SPEAKER_NAME = "AirSpeaker Virtual Speaker"
+AIRSPEAKER_VIRTUAL_MIC_NAME = "AirSpeaker Virtual Mic"
+AIRSPEAKER_LINUX_SINK_NAME = "AirSpeaker_Sink"
+
+VBCABLE_URLS = [
+    "https://download.vb-audio.com/Download_DIR/VBCABLE_Driver_Pack43.zip",
+    "https://download.vb-audio.com/Download_DIR/VBCABLE_Driver_Pack45.zip",
+]
+VBCABLE_URL = VBCABLE_URLS[0]
 
 _VIRTUAL_KEYWORDS = [
     "airspeaker",
@@ -35,12 +45,21 @@ _VIRTUAL_KEYWORDS = [
     "vb-audio",
     "virtual cable",
     "phonespeaker",
-    "audiorelay",
     "voicemeeter",
     "blackhole",
     "soundflower",
     "loopback",
 ]
+
+
+def is_airspeaker_virtual_name(name: str) -> bool:
+    """Return True if the device name belongs to AirSpeaker's own virtual output device."""
+    low = (name or "").lower()
+    return (
+        AIRSPEAKER_VIRTUAL_SPEAKER_NAME.lower() in low
+        or AIRSPEAKER_LINUX_SINK_NAME.lower() in low
+        or "airspeaker virtual" in low
+    )
 
 
 def setup_macos_virtual_audio() -> Tuple[bool, str]:
@@ -77,6 +96,10 @@ def setup_macos_virtual_audio() -> Tuple[bool, str]:
         )
 
 
+def _linux_module_file() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "AirSpeaker" / "linux_sink_module_id"
+
+
 def setup_linux_virtual_audio() -> Tuple[bool, str]:
     """
     Create PipeWire / PulseAudio virtual devices on Linux via pactl:
@@ -90,34 +113,41 @@ def setup_linux_virtual_audio() -> Tuple[bool, str]:
             ["pactl", "list", "short", "modules"], capture_output=True, text=True, timeout=3, env=clean_subprocess_env()
         ).stdout
 
-        if "sink_name=AirSpeaker_Sink" not in existing:
-            subprocess.run([
+        if f"sink_name={AIRSPEAKER_LINUX_SINK_NAME}" not in existing:
+            res = subprocess.run([
                 "pactl", "load-module", "module-null-sink",
-                "sink_name=AirSpeaker_Sink",
-                "sink_properties=device.description=AirSpeaker_Virtual_Speaker"
-            ], check=True, timeout=3, env=clean_subprocess_env())
+                f"sink_name={AIRSPEAKER_LINUX_SINK_NAME}",
+                f"sink_properties=device.description=\"{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}\""
+            ], check=True, capture_output=True, text=True, timeout=3, env=clean_subprocess_env())
+            mod_id = (res.stdout or "").strip()
+            if mod_id.isdigit():
+                mod_file = _linux_module_file()
+                mod_file.parent.mkdir(parents=True, exist_ok=True)
+                mod_file.write_text(mod_id, encoding="utf-8")
 
         msg = (
             "Linux PipeWire/PulseAudio virtual device is active!\n\n"
-            "• Virtual Speaker: 'AirSpeaker_Sink'\n"
-            "• Select 'AirSpeaker_Sink.monitor' as capture source to stream PC audio to Phone."
+            f"• Virtual Speaker: '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' ({AIRSPEAKER_LINUX_SINK_NAME})\n"
+            f"• Select '{AIRSPEAKER_LINUX_SINK_NAME}.monitor' as capture source to stream PC audio to Phone."
         )
         return True, msg
     except Exception as exc:
         return False, f"Failed to create PipeWire/PulseAudio virtual device: {exc}"
 
 
-def detect_virtual_devices() -> List[Dict]:
+def detect_virtual_devices() -> List[Dict[str, Any]]:
     """
-    Scan audio devices for virtual playback and recording endpoints (e.g. CABLE Input, CABLE Output,
-    Air Speaker Virtual Audio, Voicemeeter, PipeWire/PulseAudio virtual sinks).
-    Returns list of dicts: {index, name, is_virtual, is_default, is_input, is_output}
+    Scan audio devices for virtual playback and recording endpoints.
+    Returns list of dicts:
+      {index, name, is_virtual, is_airspeaker_virtual, is_default, is_input, is_output, endpoint_id}
     """
-    results: List[Dict] = []
+    results: List[Dict[str, Any]] = []
     seen_names = set()
 
     if _IS_LINUX and shutil.which("pactl"):
         try:
+            from win_volume import get_linux_default_sink
+            def_sink = get_linux_default_sink() or ""
             res = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=2, env=clean_subprocess_env())
             if res.returncode == 0:
                 for line in res.stdout.splitlines():
@@ -125,19 +155,40 @@ def detect_virtual_devices() -> List[Dict]:
                     if len(parts) >= 2:
                         name = parts[1].strip()
                         is_virt = any(k in name.lower() for k in ("airspeaker", "phonespeaker", "null", "virtual", "cable"))
+                        is_as = (name == AIRSPEAKER_LINUX_SINK_NAME) or is_airspeaker_virtual_name(name)
                         results.append({
                             "index": f"pulse:{name}",
                             "name": f"[PipeWire/Pulse] {name}",
                             "is_virtual": is_virt,
-                            "is_default": False,
+                            "is_airspeaker_virtual": is_as,
+                            "is_default": (name == def_sink),
                             "is_output": True,
                             "is_input": False,
+                            "endpoint_id": name,
                         })
                         seen_names.add(name.lower())
         except Exception:
             pass
         if results:
             return results
+
+    win_endpoints: List[Dict[str, Any]] = []
+    if _IS_WIN:
+        try:
+            from win_volume import list_windows_render_endpoints
+            win_endpoints = list_windows_render_endpoints()
+        except Exception:
+            win_endpoints = []
+
+    def _match_endpoint_id(dev_name: str, is_out: bool) -> str:
+        if not is_out or not win_endpoints:
+            return ""
+        low = dev_name.lower()
+        for ep in win_endpoints:
+            ep_low = (ep.get("name") or "").lower()
+            if ep_low == low or (low in ep_low) or (ep_low in low):
+                return ep.get("id", "")
+        return ""
 
     try:
         try:
@@ -168,15 +219,18 @@ def detect_virtual_devices() -> List[Dict]:
                     if not name or name_lower in seen_names:
                         continue
                     is_virt = any(kw in name_lower for kw in _VIRTUAL_KEYWORDS)
+                    is_as = is_airspeaker_virtual_name(name) and max_out > 0
                     if is_virt:
                         seen_names.add(name_lower)
                     results.append({
                         "index": i,
                         "name": name,
                         "is_virtual": is_virt,
+                        "is_airspeaker_virtual": is_as,
                         "is_default": (i == default_out_idx),
                         "is_output": max_out > 0,
                         "is_input": max_in > 0,
+                        "endpoint_id": _match_endpoint_id(name, max_out > 0),
                     })
                 except Exception:
                     continue
@@ -254,10 +308,10 @@ def open_classic_sound_control_panel() -> bool:
         return False
 
 
-def set_virtual_device_friendly_name(friendly_name: str = "Air Speaker Virtual Audio") -> Tuple[bool, str]:
+def set_virtual_device_friendly_name(friendly_name: str = AIRSPEAKER_VIRTUAL_SPEAKER_NAME) -> Tuple[bool, str]:
     """
-    Fast (<1s) elevated PowerShell script that renames VB-CABLE / AudioRelay virtual endpoints
-    in MMDevices & SWD\\MMDEVAPI to 'Air Speaker Virtual Audio' and restarts Audiosrv.
+    Fast (<1s) elevated PowerShell script that renames VB-CABLE virtual endpoints
+    in MMDevices & SWD\\MMDEVAPI to 'AirSpeaker Virtual Speaker' and restarts Audiosrv.
     """
     if _IS_MAC:
         return True, "macOS CoreAudio uses device name 'BlackHole 2ch' / 'Multi-Output Device'."
@@ -279,7 +333,7 @@ foreach ($er in $enumRoots) {{
         Get-ChildItem -Path $er -Recurse | ForEach-Object {{
             $p = $_.PSPath
             $props = Get-ItemProperty -Path $p
-            if ($props.FriendlyName -match "AudioRelay|Virtual Speakers|VB-Audio|CABLE" -or $props.DeviceDesc -match "AudioRelay|Virtual Speakers|VB-Audio|CABLE") {{
+            if ($props.FriendlyName -match "VB-Audio|CABLE|AirSpeaker|Air Speaker" -or $props.DeviceDesc -match "VB-Audio|CABLE|AirSpeaker|Air Speaker") {{
                 Set-ItemProperty -Path $p -Name "FriendlyName" -Value $targetName -Force
                 Set-ItemProperty -Path $p -Name "DeviceDesc" -Value $targetName -Force
             }}
@@ -300,7 +354,7 @@ foreach ($base in $mmPaths) {{
         if (Test-Path $propPath) {{
             $vals = Get-ItemProperty -Path $propPath
             $allText = ($vals.PSObject.Properties | ForEach-Object {{ $_.Value }}) -join " "
-            if ($allText -match "AudioRelay|Virtual Speakers|CABLE|VB-Audio|AirSpeaker|Air Speaker|PhoneSpeaker") {{
+            if ($allText -match "CABLE|VB-Audio|AirSpeaker|Air Speaker|PhoneSpeaker") {{
                 $regKeyPath = $propPath -replace "^Microsoft\\.PowerShell\\.Core\\\\Registry::HKEY_LOCAL_MACHINE\\\\", ""
                 $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regKeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::TakeOwnership)
                 if ($key) {{
@@ -354,65 +408,340 @@ Restart-Service -Name "Audiosrv" -Force
         return False, f"Failed to rename virtual device: {exc}"
 
 
-def download_and_install_vbcable(target_dir: Optional[Path] = None) -> Tuple[bool, str]:
-    """
-    On macOS, installs BlackHole 2ch via Homebrew or downloads pkg.
-    On Linux, creates PipeWire/PulseAudio virtual audio devices via pactl.
-    On Windows, downloads official VB-CABLE package into %APPDATA%\\AirSpeaker\\AirSpeaker_VBCable,
-    extracts it, and runs VBCABLE_Setup_x64.exe elevated with the correct WorkingDirectory.
-    """
-    if _IS_MAC:
-        return setup_macos_virtual_audio()
+def _virtual_driver_dir() -> Path:
+    return Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker" / "virtual_driver"
 
-    if _IS_LINUX:
-        return setup_linux_virtual_audio()
 
-    if target_dir is None:
-        target_dir = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker" / "AirSpeaker_VBCable"
-
+def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
+    """Download and extract official WHQL-signed VB-CABLE driver package."""
     target_dir.mkdir(parents=True, exist_ok=True)
-    zip_dest = target_dir / "vbcable.zip"
-    installer_exe = target_dir / "VBCABLE_Setup_x64.exe"
-    if not installer_exe.exists() and (target_dir / "VBCABLE_Setup.exe").exists():
-        installer_exe = target_dir / "VBCABLE_Setup.exe"
+    for exe_name in ("VBCABLE_Setup_x64.exe", "VBCABLE_Setup.exe"):
+        if (target_dir / exe_name).exists():
+            return target_dir / exe_name
 
-    try:
-        if not installer_exe.exists():
-            logger.info("Downloading VB-CABLE driver package to %s...", zip_dest)
+    zip_dest = target_dir / "vbcable.zip"
+    last_exc: Optional[Exception] = None
+    for url in VBCABLE_URLS:
+        try:
+            logger.info("Downloading WHQL virtual audio driver from %s...", url)
             req = urllib.request.Request(
-                VBCABLE_URL,
+                url,
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AirSpeaker/1.0"},
             )
             with urllib.request.urlopen(req, timeout=30) as resp:
                 zip_dest.write_bytes(resp.read())
-
             with zipfile.ZipFile(zip_dest, "r") as z:
                 z.extractall(target_dir)
             if zip_dest.exists():
                 zip_dest.unlink()
+            for exe_name in ("VBCABLE_Setup_x64.exe", "VBCABLE_Setup.exe"):
+                if (target_dir / exe_name).exists():
+                    return target_dir / exe_name
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Download from %s failed: %s", url, exc)
+            if zip_dest.exists():
+                try:
+                    zip_dest.unlink()
+                except Exception:
+                    pass
+    if last_exc:
+        raise last_exc
+    return None
 
-        if (target_dir / "VBCABLE_Setup_x64.exe").exists():
-            installer_exe = target_dir / "VBCABLE_Setup_x64.exe"
-        elif (target_dir / "VBCABLE_Setup.exe").exists():
-            installer_exe = target_dir / "VBCABLE_Setup.exe"
 
-        if installer_exe.exists():
-            import base64
-            ps_cmd = (
-                f"Start-Process -FilePath '{installer_exe}' "
-                f"-WorkingDirectory '{target_dir}' -Verb RunAs -Wait"
-            )
-            b64_cmd = base64.b64encode(ps_cmd.encode("utf-16le")).decode("ascii")
-            subprocess.run(
-                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", b64_cmd],
-                timeout=180,
-            )
-            return True, (
-                "VB-Audio Virtual Cable installer finished!\n\n"
-                "• In the installer window, click 'Install Driver' (if you haven't already).\n"
-                "• Click [ ↻ Refresh ] in Air Speaker to use 'CABLE Input' & 'CABLE Output'!"
-            )
-        return False, "Could not find VBCABLE_Setup_x64.exe after extraction."
+def create_airspeaker_virtual_device(target_dir: Optional[Path] = None) -> Tuple[bool, str, bool]:
+    """
+    Provision and brand 'AirSpeaker Virtual Speaker' with a single UAC prompt on Windows,
+    pactl module-null-sink on Linux, or BlackHole 2ch on macOS.
+    Returns (ok, message, reboot_required).
+    """
+    if _IS_MAC:
+        ok, msg = setup_macos_virtual_audio()
+        return ok, msg, False
+
+    if _IS_LINUX:
+        ok, msg = setup_linux_virtual_audio()
+        return ok, msg, False
+
+    if target_dir is None:
+        target_dir = _virtual_driver_dir()
+
+    try:
+        installer_exe = _download_vbcable_driver(target_dir)
+        if not installer_exe or not installer_exe.exists():
+            return False, "Could not find VBCABLE_Setup_x64.exe after extraction.", False
+
+        ps_content = f'''$ErrorActionPreference = "SilentlyContinue"
+$exe = "{installer_exe}"
+$workDir = "{target_dir}"
+$speakerName = "{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}"
+$micName = "{AIRSPEAKER_VIRTUAL_MIC_NAME}"
+$shortName = "AirSpeaker"
+
+# 1. Silent install (-i -h), fallback to GUI if silent install fails
+$proc = Start-Process -FilePath $exe -ArgumentList "-i","-h" -WorkingDirectory $workDir -Wait -PassThru
+if (-not $proc -or $proc.ExitCode -ne 0) {{
+    Start-Process -FilePath $exe -WorkingDirectory $workDir -Wait | Out-Null
+}}
+
+# 2. Wait up to 5 seconds for VB-Audio endpoints to register in MMDevices
+$mmRender = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render"
+$mmCapture = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture"
+$found = $false
+for ($t = 0; $t -lt 10; $t++) {{
+    foreach ($base in @($mmRender, $mmCapture)) {{
+        if (Test-Path $base) {{
+            Get-ChildItem -Path $base | ForEach-Object {{
+                $propPath = Join-Path $_.PSPath "Properties"
+                if (Test-Path $propPath) {{
+                    $vals = Get-ItemProperty -Path $propPath
+                    $allText = ($vals.PSObject.Properties | ForEach-Object {{ $_.Value }}) -join " "
+                    if ($allText -match "VB-Audio|CABLE|AirSpeaker") {{
+                        $found = $true
+                    }}
+                }}
+            }}
+        }}
+    }}
+    if ($found) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+
+# 3. Take ownership and brand ONLY VB-Audio / CABLE endpoints
+function Set-EndpointBranding($basePath, $targetName, $short) {{
+    if (-not (Test-Path $basePath)) {{ return }}
+    Get-ChildItem -Path $basePath | ForEach-Object {{
+        $propPath = Join-Path $_.PSPath "Properties"
+        if (Test-Path $propPath) {{
+            $vals = Get-ItemProperty -Path $propPath
+            $allText = ($vals.PSObject.Properties | ForEach-Object {{ $_.Value }}) -join " "
+            if ($allText -match "VB-Audio|CABLE|AirSpeaker") {{
+                $regKeyPath = $propPath -replace "^Microsoft\\.PowerShell\\.Core\\\\Registry::HKEY_LOCAL_MACHINE\\\\", ""
+                $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regKeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::TakeOwnership)
+                if ($key) {{
+                    $acl = $key.GetAccessControl()
+                    $adminSid = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-544")
+                    $acl.SetOwner($adminSid)
+                    $key.SetAccessControl($acl)
+                    $key.Close()
+                }}
+                $key2 = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regKeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
+                if ($key2) {{
+                    $acl2 = $key2.GetAccessControl()
+                    $rule = New-Object System.Security.AccessControl.RegistryAccessRule("Administrators", "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")
+                    $acl2.SetAccessRule($rule)
+                    $key2.SetAccessControl($acl2)
+                    $key2.Close()
+                }}
+                Set-ItemProperty -Path $propPath -Name "{{a45c254e-df1c-4efd-8020-67d146a850e0}},2" -Value $targetName -Force
+                Set-ItemProperty -Path $propPath -Name "{{b3f8fa53-0004-438e-9003-51a46e139b6c}},2" -Value $targetName -Force
+                Set-ItemProperty -Path $propPath -Name "{{b3f8fa53-0004-438e-9003-51a46e139b6c}},6" -Value $short -Force
+            }}
+        }}
+    }}
+}}
+
+Set-EndpointBranding $mmRender $speakerName $shortName
+Set-EndpointBranding $mmCapture $micName $shortName
+
+foreach ($er in @("HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\SWD\\MMDEVAPI", "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\MEDIA")) {{
+    if (Test-Path $er) {{
+        Get-ChildItem -Path $er -Recurse | ForEach-Object {{
+            $p = $_.PSPath
+            $props = Get-ItemProperty -Path $p
+            if ($props.FriendlyName -match "VB-Audio|CABLE|AirSpeaker" -or $props.DeviceDesc -match "VB-Audio|CABLE|AirSpeaker") {{
+                $isCap = ($props.FriendlyName -match "Output|Mic") -or ($props.DeviceDesc -match "Output|Mic")
+                $nameToSet = if ($isCap) {{ $micName }} else {{ $speakerName }}
+                Set-ItemProperty -Path $p -Name "FriendlyName" -Value $nameToSet -Force
+                Set-ItemProperty -Path $p -Name "DeviceDesc" -Value $nameToSet -Force
+            }}
+        }}
+    }}
+}}
+
+# 4. Restart Audiosrv cleanly
+Restart-Service -Name "Audiosrv" -Force
+'''
+        import base64
+        app_dir = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        script_path = app_dir / "airspeaker_provision_driver.ps1"
+        script_path.write_text(ps_content, encoding="utf-8")
+
+        inner_cmd = f"& '{script_path}'"
+        inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
+        outer_cmd = f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
+        outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
+        ret = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", outer_b64],
+            capture_output=True, text=True, timeout=180,
+        )
+        if ret.returncode != 0:
+            return False, "Administrator prompt was cancelled or installation failed.", False
+
+        # Verify endpoint enumeration
+        devices = detect_virtual_devices()
+        if any(d.get("is_airspeaker_virtual") for d in devices):
+            return True, f"'{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' is installed and ready!", False
+
+        return (
+            True,
+            f"Driver installed, but Windows requires a reboot before '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' appears in WASAPI.",
+            True,
+        )
     except Exception as exc:
-        logger.error("Failed to install VB-CABLE: %s", exc)
-        return False, f"Virtual driver installation failed: {exc}"
+        logger.error("Failed to provision AirSpeaker Virtual Speaker: %s", exc)
+        return False, f"Virtual driver installation failed: {exc}", False
+
+
+def remove_airspeaker_virtual_device(cfg: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
+    """
+    Restore physical output if AirSpeaker Virtual Speaker is currently default,
+    then cleanly uninstall the virtual audio driver.
+    """
+    if cfg is not None:
+        VirtualOutputRouter.restore_physical_output(cfg)
+
+    if _IS_LINUX:
+        if not shutil.which("pactl"):
+            return False, "pactl not found."
+        try:
+            mod_file = _linux_module_file()
+            if mod_file.exists():
+                mod_id = mod_file.read_text(encoding="utf-8").strip()
+                if mod_id.isdigit():
+                    subprocess.run(["pactl", "unload-module", mod_id], check=False, timeout=3, env=clean_subprocess_env())
+                mod_file.unlink()
+            else:
+                res = subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True, timeout=3, env=clean_subprocess_env())
+                for line in res.stdout.splitlines():
+                    if AIRSPEAKER_LINUX_SINK_NAME in line:
+                        mid = line.split("\t")[0].strip()
+                        if mid.isdigit():
+                            subprocess.run(["pactl", "unload-module", mid], check=False, timeout=3, env=clean_subprocess_env())
+            return True, f"Removed '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}'."
+        except Exception as exc:
+            return False, f"Failed to remove Linux virtual sink: {exc}"
+
+    if _IS_MAC:
+        return True, "On macOS, uninstall BlackHole 2ch via 'brew uninstall blackhole-2ch' or Audio MIDI Setup."
+
+    target_dir = _virtual_driver_dir()
+    installer_exe = target_dir / "VBCABLE_Setup_x64.exe"
+    if not installer_exe.exists():
+        installer_exe = target_dir / "VBCABLE_Setup.exe"
+    if not installer_exe.exists():
+        return False, "Virtual driver uninstaller not found in %APPDATA%\\AirSpeaker\\virtual_driver."
+
+    try:
+        import base64
+        ps_content = f'''$ErrorActionPreference = "SilentlyContinue"
+Start-Process -FilePath "{installer_exe}" -ArgumentList "-u","-h" -WorkingDirectory "{target_dir}" -Wait
+Restart-Service -Name "Audiosrv" -Force
+'''
+        app_dir = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        script_path = app_dir / "airspeaker_remove_driver.ps1"
+        script_path.write_text(ps_content, encoding="utf-8")
+
+        inner_cmd = f"& '{script_path}'"
+        inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
+        outer_cmd = f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
+        outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
+        ret = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", outer_b64],
+            capture_output=True, text=True, timeout=120,
+        )
+        if ret.returncode == 0:
+            return True, f"Uninstalled '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' and restored PC speakers."
+        return False, "Administrator prompt was cancelled or uninstall failed."
+    except Exception as exc:
+        return False, f"Failed to uninstall virtual driver: {exc}"
+
+
+def download_and_install_vbcable(target_dir: Optional[Path] = None) -> Tuple[bool, str]:
+    """Compatibility wrapper around create_airspeaker_virtual_device()."""
+    ok, msg, _ = create_airspeaker_virtual_device(target_dir=target_dir)
+    return ok, msg
+
+
+class VirtualOutputRouter:
+    """Safely switches OS default playback to AirSpeaker Virtual Speaker and restores physical speakers."""
+
+    @staticmethod
+    def find_virtual_endpoint_id() -> Optional[str]:
+        if _IS_LINUX:
+            for d in detect_virtual_devices():
+                if d.get("is_airspeaker_virtual"):
+                    return d.get("endpoint_id") or AIRSPEAKER_LINUX_SINK_NAME
+            return None
+        if _IS_WIN:
+            from win_volume import list_windows_render_endpoints
+            for ep in list_windows_render_endpoints():
+                if is_airspeaker_virtual_name(ep.get("name", "")):
+                    return ep.get("id")
+        return None
+
+    @staticmethod
+    def activate_virtual_output(cfg: Dict[str, Any]) -> bool:
+        virt_id = VirtualOutputRouter.find_virtual_endpoint_id()
+        if not virt_id:
+            return False
+
+        if _IS_LINUX:
+            from win_volume import get_linux_default_sink, set_linux_default_sink
+            cur = get_linux_default_sink() or ""
+            if cur and not is_airspeaker_virtual_name(cur):
+                cfg["previous_default_output_id"] = cur
+            cfg["virtual_output_active"] = True
+            save_config(cfg)
+            return set_linux_default_sink(virt_id)
+
+        if _IS_WIN:
+            from win_volume import get_default_output_device_id, list_windows_render_endpoints, set_default_output_device
+            cur_id = get_default_output_device_id() or ""
+            cur_name = ""
+            for ep in list_windows_render_endpoints():
+                if ep.get("id") == cur_id:
+                    cur_name = ep.get("name", "")
+                    break
+            if cur_id and not is_airspeaker_virtual_name(cur_name):
+                cfg["previous_default_output_id"] = cur_id
+            cfg["virtual_output_active"] = True
+            save_config(cfg)
+            return set_default_output_device(virt_id)
+
+        return False
+
+    @staticmethod
+    def restore_physical_output(cfg: Dict[str, Any]) -> bool:
+        prev_id = cfg.get("previous_default_output_id", "")
+        restored = False
+
+        if _IS_LINUX:
+            from win_volume import set_linux_default_sink
+            if prev_id and not is_airspeaker_virtual_name(prev_id):
+                restored = set_linux_default_sink(prev_id)
+            if not restored:
+                for d in detect_virtual_devices():
+                    if d.get("is_output") and not d.get("is_virtual"):
+                        ep = d.get("endpoint_id") or ""
+                        if ep:
+                            restored = set_linux_default_sink(ep)
+                            break
+        elif _IS_WIN:
+            from win_volume import list_windows_render_endpoints, set_default_output_device
+            endpoints = list_windows_render_endpoints()
+            if prev_id and any(ep.get("id") == prev_id for ep in endpoints):
+                restored = set_default_output_device(prev_id)
+            if not restored:
+                for ep in endpoints:
+                    if not is_airspeaker_virtual_name(ep.get("name", "")):
+                        restored = set_default_output_device(ep["id"])
+                        if restored:
+                            break
+
+        cfg["virtual_output_active"] = False
+        save_config(cfg)
+        return restored

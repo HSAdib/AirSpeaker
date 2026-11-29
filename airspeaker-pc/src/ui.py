@@ -52,10 +52,14 @@ from audio_output import (
 )
 from equalizer import EqualizerManager, open_equalizer_dialog
 from virtual_device import (
+    AIRSPEAKER_VIRTUAL_SPEAKER_NAME,
+    VirtualOutputRouter,
+    create_airspeaker_virtual_device,
     detect_virtual_devices,
     open_windows_sound_settings,
     open_app_volume_settings,
     open_classic_sound_control_panel,
+    remove_airspeaker_virtual_device,
     set_virtual_device_friendly_name,
     download_and_install_vbcable,
 )
@@ -397,6 +401,9 @@ class AirSpeakerApp:
 
     def _deferred_startup_init(self) -> None:
         self._refresh_adapters()
+        if self.use_virtual_speaker_var.get():
+            VirtualOutputRouter.activate_virtual_output(self.cfg)
+
         self._refresh_audio_devices()
         self._refresh_pc_outputs()
         self._check_virtual_device_status()
@@ -878,6 +885,28 @@ class AirSpeakerApp:
         self.port_entry.pack(side="left")
         self.port_entry.bind("<Return>", self._on_manual_ip_applied)
         ttk.Button(ip_row, text="Apply IP", command=self._on_manual_ip_applied).pack(side="left", padx=(6, 0))
+
+        # 2b. Compact AirSpeaker Virtual Speaker Control Strip
+        vs_strip = tk.Frame(f, bg=PANEL_BG, bd=1, relief="solid")
+        vs_strip.pack(fill="x", padx=8, pady=(2, 2))
+        self.serve_vs_status_lbl = tk.Label(
+            vs_strip, text="⚠ No AirSpeaker Output Device",
+            bg=PANEL_BG, fg="#FFB300", font=FONT_MONO_SM, anchor="w", padx=6, pady=3
+        )
+        self.serve_vs_status_lbl.pack(side="left")
+
+        self.use_virtual_speaker_var = tk.BooleanVar(value=bool(self.cfg.get("use_virtual_speaker", False)))
+        self.serve_vs_create_btn = ttk.Button(
+            vs_strip, text="+ Create Output Device", command=self._install_driver
+        )
+        self.serve_vs_chk = tk.Checkbutton(
+            vs_strip,
+            text="🔇 Route PC Audio to AirSpeaker Virtual Speaker (Mute PC Speakers)",
+            variable=self.use_virtual_speaker_var,
+            command=self._on_use_virtual_speaker_toggled,
+            bg=PANEL_BG, fg=FG, selectcolor=CARD_BG, activebackground=PANEL_BG,
+            activeforeground=FG, font=FONT_MONO_SM, bd=0, highlightthickness=0,
+        )
 
         # 3. Big Action Button: Start Serving Audio (5004)
         btn_container = tk.Frame(f, bg=BG)
@@ -1497,11 +1526,17 @@ class AirSpeakerApp:
 
         btn_row1 = tk.Frame(vf, bg=BG)
         btn_row1.pack(fill="x", padx=6, pady=4)
-        install_lbl = "📥 Install BlackHole 2ch (CoreAudio)" if is_mac else ("📥 Create Virtual Speaker & Mic (pactl)" if is_linux else "📥 Install Virtual Audio Driver (VB-CABLE)")
+        install_lbl = "📥 Install BlackHole 2ch (CoreAudio)" if is_mac else ("+ Create AirSpeaker Virtual Speaker (pactl)" if is_linux else "+ Create AirSpeaker Virtual Speaker")
         ttk.Button(btn_row1, text=install_lbl, command=self._install_driver).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_row1, text="✕ Remove AirSpeaker Virtual Speaker", command=self._remove_virtual_device).pack(side="left", padx=(0, 6))
         if not is_linux and not is_mac:
-            ttk.Button(btn_row1, text="🏷 Rename Cable to AirSpeaker Audio", command=self._rename_device).pack(side="left", padx=(0, 6))
+            ttk.Button(btn_row1, text="🏷 Rename", command=self._rename_device).pack(side="left", padx=(0, 6))
         ttk.Button(btn_row1, text="↻ Rescan Devices", command=self._refresh_all_devices).pack(side="left")
+
+        btn_row_route = tk.Frame(vf, bg=BG)
+        btn_row_route.pack(fill="x", padx=6, pady=(0, 4))
+        ttk.Button(btn_row_route, text="🔊 Switch to AirSpeaker Speaker", command=self._switch_to_virtual_speaker).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_row_route, text="🔈 Restore PC Speakers", command=self._restore_pc_speakers).pack(side="left")
 
         btn_row2 = tk.Frame(vf, bg=BG)
         btn_row2.pack(fill="x", padx=6, pady=(0, 4))
@@ -1586,6 +1621,32 @@ class AirSpeakerApp:
             names = ", ".join(d["name"] for d in virt[:2])
             self.virt_status_label.config(text=f"✔ VIRTUAL AUDIO ACTIVE ({len(virt)} endpoint(s)): {names}", fg=ACCENT)
         else:
+            self.virt_status_label.config(text="⚠ NO VIRTUAL AUDIO DRIVER DETECTED", fg="#FFB300")
+
+        has_as_virt = any(d.get("is_airspeaker_virtual") for d in devs)
+        if hasattr(self, "serve_vs_status_lbl"):
+            if has_as_virt:
+                self.serve_vs_status_lbl.config(text="✔ AirSpeaker Virtual Speaker: Ready", fg=ACCENT)
+                self.serve_vs_create_btn.pack_forget()
+                self.serve_vs_chk.pack(side="left", padx=4)
+            else:
+                self.serve_vs_status_lbl.config(text="⚠ No AirSpeaker Output Device", fg="#FFB300")
+                self.serve_vs_chk.pack_forget()
+                self.serve_vs_create_btn.pack(side="right", padx=6, pady=2)
+
+    def _on_use_virtual_speaker_toggled(self) -> None:
+        enabled = bool(self.use_virtual_speaker_var.get())
+        self.cfg["use_virtual_speaker"] = enabled
+        self._schedule_save_config(100)
+        if self._normal_streaming or self._party_streaming:
+            if enabled:
+                if VirtualOutputRouter.activate_virtual_output(self.cfg):
+                    self._status_set("Routed PC audio to AirSpeaker Virtual Speaker", GREEN)
+            else:
+                VirtualOutputRouter.restore_physical_output(self.cfg)
+                self._status_set("Restored PC physical speakers", GREEN)
+            self._refresh_audio_devices()
+        else:
             self.virt_status_label.config(text="⚠ No Virtual Audio Driver detected. Click [ Install Virtual Audio Driver ] below.", fg=WARN)
 
 
@@ -1609,6 +1670,9 @@ class AirSpeakerApp:
 
     def _refresh_all_devices(self) -> None:
         self._refresh_adapters()
+        if self.use_virtual_speaker_var.get():
+            VirtualOutputRouter.activate_virtual_output(self.cfg)
+
         self._refresh_audio_devices()
         self._refresh_pc_outputs()
         self._check_virtual_device_status()
@@ -3141,6 +3205,9 @@ class AirSpeakerApp:
         elif not as_party and self._party_streaming:
             self._stop_stream(from_party=True)
 
+        if self.use_virtual_speaker_var.get():
+            VirtualOutputRouter.activate_virtual_output(self.cfg)
+
         self._refresh_audio_devices()
         self._refresh_pc_outputs()
 
@@ -3313,6 +3380,8 @@ class AirSpeakerApp:
         self._stop_stream(from_party=False)
         self._stop_stream(from_party=True)
         self._stop_party_join()
+        if self.cfg.get("virtual_output_active"):
+            VirtualOutputRouter.restore_physical_output(self.cfg)
 
     def _get_pc_listen_port(self) -> int:
         try:
@@ -4400,14 +4469,36 @@ class AirSpeakerApp:
     # ------------------------------------------------------------------
 
     def _install_driver(self) -> None:
+        self._status_set("Provisioning AirSpeaker Virtual Speaker...", ACCENT)
         threading.Thread(target=self._do_install_driver, daemon=True).start()
 
     def _do_install_driver(self) -> None:
-        ok, msg = download_and_install_vbcable()
+        ok, msg, reboot_req = create_airspeaker_virtual_device()
+        if reboot_req:
+            msg = f"{msg}\n\nPlease reboot Windows to complete audio endpoint registration."
         self._ui_queue.put(("driver_done", (ok, msg)))
 
+    def _remove_virtual_device(self) -> None:
+        self._status_set("Removing AirSpeaker Virtual Speaker...", ACCENT)
+        def _worker():
+            ok, msg = remove_airspeaker_virtual_device(self.cfg)
+            self._ui_queue.put(("driver_done", (ok, msg)))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _switch_to_virtual_speaker(self) -> None:
+        if VirtualOutputRouter.activate_virtual_output(self.cfg):
+            self._status_set("Switched PC output to AirSpeaker Virtual Speaker", GREEN)
+        else:
+            messagebox.showwarning("Virtual Speaker", "AirSpeaker Virtual Speaker is not installed or active.")
+
+    def _restore_pc_speakers(self) -> None:
+        if VirtualOutputRouter.restore_physical_output(self.cfg):
+            self._status_set("Restored PC physical speakers", GREEN)
+        else:
+            messagebox.showwarning("Virtual Speaker", "Could not restore physical speakers automatically.")
+
     def _rename_device(self) -> None:
-        ok, msg = set_virtual_device_friendly_name("AirSpeaker Virtual Audio")
+        ok, msg = set_virtual_device_friendly_name(AIRSPEAKER_VIRTUAL_SPEAKER_NAME)
         if ok:
             messagebox.showinfo("Virtual Device", msg)
             self._check_virtual_device_status()

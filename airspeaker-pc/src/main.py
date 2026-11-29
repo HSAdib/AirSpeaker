@@ -101,6 +101,19 @@ def main() -> None:
 
     app_cfg = cfg_module.load()
 
+    import atexit
+    from virtual_device import VirtualOutputRouter
+
+    if app_cfg.get("virtual_output_active"):
+        logger.info("Recovering physical audio output after unclean prior exit")
+        VirtualOutputRouter.restore_physical_output(app_cfg)
+
+    def _restore_on_exit() -> None:
+        if app_cfg.get("virtual_output_active"):
+            VirtualOutputRouter.restore_physical_output(app_cfg)
+
+    atexit.register(_restore_on_exit)
+
     try:
         from ui import run_ui
         run_ui(app_cfg)

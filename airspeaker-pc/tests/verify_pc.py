@@ -1647,6 +1647,79 @@ def test_defaults_and_party_host_isolation() -> None:
 # Main
 # ---------------------------------------------------------------------------
 
+def test_virtual_speaker_identity_and_routing() -> None:
+    name = "Self-contained AirSpeaker Virtual Speaker identity, routing & CoreAudio endpoints"
+    try:
+        from unittest.mock import patch
+        import config
+        import virtual_device
+        import audio_output
+        import win_volume
+
+        # 1. No 'audiorelay' remains in virtual_device.py or audio_output.py
+        vd_text = Path(virtual_device.__file__).read_text(encoding="utf-8").lower()
+        ao_text = Path(audio_output.__file__).read_text(encoding="utf-8").lower()
+        if "audiorelay" in vd_text or "audiorelay" in ao_text:
+            check(name, False, "Found 'audiorelay' reference in virtual_device.py or audio_output.py")
+            return
+
+        # 2. config._DEFAULTS contains new virtual speaker keys
+        for k in ("use_virtual_speaker", "previous_default_output_id", "virtual_output_active"):
+            if k not in config._DEFAULTS:
+                check(name, False, f"Missing '{k}' in config._DEFAULTS")
+                return
+
+        # 3. is_airspeaker_virtual_name & detect_virtual_devices flagging
+        if not virtual_device.is_airspeaker_virtual_name(virtual_device.AIRSPEAKER_VIRTUAL_SPEAKER_NAME):
+            check(name, False, "is_airspeaker_virtual_name failed on canonical speaker name")
+            return
+        if virtual_device.is_airspeaker_virtual_name("Realtek High Definition Audio"):
+            check(name, False, "is_airspeaker_virtual_name falsely matched physical speaker")
+            return
+
+        # 4. win_volume.list_windows_render_endpoints() runs cleanly on Windows
+        if sys.platform.startswith("win"):
+            eps = win_volume.list_windows_render_endpoints()
+            if not isinstance(eps, list):
+                check(name, False, "list_windows_render_endpoints did not return a list")
+                return
+
+        # 5. VirtualOutputRouter save/switch/restore & never-overwrite-with-virtual
+        cfg = {
+            "use_virtual_speaker": True,
+            "previous_default_output_id": "",
+            "virtual_output_active": False,
+        }
+        fake_eps = [
+            {"id": "{phys-1}", "name": "Speakers (Realtek)", "is_default": True},
+            {"id": "{virt-1}", "name": virtual_device.AIRSPEAKER_VIRTUAL_SPEAKER_NAME, "is_default": False},
+        ]
+        switched_to = []
+        with patch("virtual_device.save_config"), \
+             patch("win_volume.list_windows_render_endpoints", return_value=fake_eps), \
+             patch("win_volume.get_default_output_device_id", return_value="{phys-1}"), \
+             patch("win_volume.set_default_output_device", side_effect=lambda d: switched_to.append(d) or True):
+            if sys.platform.startswith("win"):
+                ok = virtual_device.VirtualOutputRouter.activate_virtual_output(cfg)
+                if not ok or cfg["previous_default_output_id"] != "{phys-1}" or not cfg["virtual_output_active"]:
+                    check(name, False, f"activate_virtual_output state mismatch: {cfg}")
+                    return
+                # Calling activate again when virtual is already default must NOT overwrite previous_default_output_id
+                with patch("win_volume.get_default_output_device_id", return_value="{virt-1}"):
+                    virtual_device.VirtualOutputRouter.activate_virtual_output(cfg)
+                    if cfg["previous_default_output_id"] != "{phys-1}":
+                        check(name, False, "previous_default_output_id was overwritten with virtual speaker")
+                        return
+                virtual_device.VirtualOutputRouter.restore_physical_output(cfg)
+                if cfg["virtual_output_active"] or switched_to[-1] != "{phys-1}":
+                    check(name, False, f"restore_physical_output failed: {cfg}, switched={switched_to}")
+                    return
+
+        check(name, True, "no audiorelay, config defaults, CoreAudio endpoints & VirtualOutputRouter verified")
+    except Exception as exc:
+        check(name, False, str(exc))
+
+
 def main() -> None:
     print("=" * 60)
     print("Air Speaker PC - Verification Tests")
@@ -1677,6 +1750,7 @@ def main() -> None:
     test_pc_disconnect_clears_connected_device()
     test_cross_platform_polish_and_ios_first_beacon()
     test_defaults_and_party_host_isolation()
+    test_virtual_speaker_identity_and_routing()
 
     print()
     print("=" * 60)

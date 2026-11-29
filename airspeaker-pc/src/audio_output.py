@@ -57,7 +57,6 @@ _VIRTUAL_KEYWORDS = [
     "airspeaker",
     "air speaker",
     "vb-audio",
-    "audiorelay",
     "voicemeeter",
     "vac",
     "null",
