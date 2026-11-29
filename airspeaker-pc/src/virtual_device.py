@@ -7,10 +7,12 @@ VB-CABLE / PipeWire virtual driver installer for AirSpeaker.
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
@@ -29,9 +31,11 @@ AIRSPEAKER_VIRTUAL_SPEAKER_NAME = "AirSpeaker Virtual Speaker"
 AIRSPEAKER_VIRTUAL_MIC_NAME = "AirSpeaker Virtual Mic"
 AIRSPEAKER_LINUX_SINK_NAME = "AirSpeaker_Sink"
 
+VBCABLE_PAGE_URL = "https://vb-audio.com/Cable/"
 VBCABLE_URLS = [
-    "https://download.vb-audio.com/Download_DIR/VBCABLE_Driver_Pack43.zip",
-    "https://download.vb-audio.com/Download_DIR/VBCABLE_Driver_Pack45.zip",
+    "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip",
+    "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip",
+    "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip",
 ]
 VBCABLE_URL = VBCABLE_URLS[0]
 
@@ -412,42 +416,129 @@ def _virtual_driver_dir() -> Path:
     return Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker" / "virtual_driver"
 
 
+def _pick_vbcable_installer(target_dir: Path, arch: Optional[str] = None) -> Optional[Path]:
+    """Select the architecture-appropriate VB-CABLE installer executable if present and non-empty."""
+    machine = (arch or platform.machine() or "").lower()
+    if "arm64" in machine or "aarch64" in machine:
+        order = ("VBCABLE_Setup_arm64.exe", "VBCABLE_Setup_x64.exe", "VBCABLE_Setup.exe")
+    elif "64" in machine or "amd64" in machine or "x86_64" in machine:
+        order = ("VBCABLE_Setup_x64.exe", "VBCABLE_Setup.exe")
+    else:
+        order = ("VBCABLE_Setup.exe", "VBCABLE_Setup_x64.exe")
+
+    for exe_name in order:
+        p = target_dir / exe_name
+        if p.exists() and p.stat().st_size > 0:
+            return p
+    return None
+
+
+def _parse_vbcable_urls_from_html(html: str, base_url: str = VBCABLE_PAGE_URL) -> List[str]:
+    """Extract and sort VBCABLE_Driver_Pack<N>.zip URLs from HTML by pack number descending."""
+    raw_matches: List[str] = []
+    raw_matches.extend(re.findall(r'https?://[^"\'\s<>]+VBCABLE_Driver_Pack\d+\.zip', html, flags=re.IGNORECASE))
+    for href in re.findall(r'href=["\']([^"\']*VBCABLE_Driver_Pack\d+\.zip)["\']', html, flags=re.IGNORECASE):
+        raw_matches.append(urllib.parse.urljoin(base_url, href))
+
+    def _pack_num(u: str) -> int:
+        m = re.search(r'VBCABLE_Driver_Pack(\d+)\.zip', u, flags=re.IGNORECASE)
+        return int(m.group(1)) if m else 0
+
+    dedup: List[str] = []
+    seen = set()
+    for u in sorted(raw_matches, key=_pack_num, reverse=True):
+        if u not in seen:
+            seen.add(u)
+            dedup.append(u)
+    return dedup
+
+
+def _discover_vbcable_download_urls() -> List[str]:
+    """
+    Dynamically discover the latest official VB-CABLE Windows driver pack URLs
+    from vb-audio.com/Cable/ and append deduplicated static fallback URLs.
+    """
+    discovered: List[str] = []
+    try:
+        req = urllib.request.Request(
+            VBCABLE_PAGE_URL,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.1",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+        discovered = _parse_vbcable_urls_from_html(html, VBCABLE_PAGE_URL)
+    except Exception as exc:
+        logger.warning("Could not fetch %s for dynamic URL discovery: %s", VBCABLE_PAGE_URL, exc)
+
+    combined: List[str] = []
+    seen = set()
+    for u in discovered + list(VBCABLE_URLS):
+        if u not in seen:
+            seen.add(u)
+            combined.append(u)
+    return combined
+
+
 def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
-    """Download and extract official WHQL-signed VB-CABLE driver package."""
+    """Download, validate, and extract official WHQL-signed VB-CABLE driver package."""
     target_dir.mkdir(parents=True, exist_ok=True)
-    for exe_name in ("VBCABLE_Setup_x64.exe", "VBCABLE_Setup.exe"):
-        if (target_dir / exe_name).exists():
-            return target_dir / exe_name
+    cached = _pick_vbcable_installer(target_dir)
+    if cached is not None:
+        return cached
 
     zip_dest = target_dir / "vbcable.zip"
-    last_exc: Optional[Exception] = None
-    for url in VBCABLE_URLS:
+    attempts: List[str] = []
+    for url in _discover_vbcable_download_urls():
         try:
             logger.info("Downloading WHQL virtual audio driver from %s...", url)
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AirSpeaker/1.0"},
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.1",
+                    "Referer": VBCABLE_PAGE_URL,
+                },
             )
             with urllib.request.urlopen(req, timeout=30) as resp:
+                status = getattr(resp, "status", 200)
+                if status != 200:
+                    attempts.append(f"{url} -> HTTP {status}")
+                    continue
                 zip_dest.write_bytes(resp.read())
+
+            if not zipfile.is_zipfile(zip_dest):
+                attempts.append(f"{url} -> invalid ZIP archive")
+                zip_dest.unlink(missing_ok=True)
+                continue
+
             with zipfile.ZipFile(zip_dest, "r") as z:
+                names = z.namelist()
+                if not any(n.lower().endswith(("vbcable_setup_x64.exe", "vbcable_setup_arm64.exe", "vbcable_setup.exe")) for n in names):
+                    attempts.append(f"{url} -> ZIP missing setup executable")
+                    zip_dest.unlink(missing_ok=True)
+                    continue
                 z.extractall(target_dir)
-            if zip_dest.exists():
-                zip_dest.unlink()
-            for exe_name in ("VBCABLE_Setup_x64.exe", "VBCABLE_Setup.exe"):
-                if (target_dir / exe_name).exists():
-                    return target_dir / exe_name
+
+            zip_dest.unlink(missing_ok=True)
+            installer = _pick_vbcable_installer(target_dir)
+            if installer is not None:
+                return installer
+            attempts.append(f"{url} -> setup executable not found after extract")
         except Exception as exc:
-            last_exc = exc
+            attempts.append(f"{url} -> {exc}")
             logger.warning("Download from %s failed: %s", url, exc)
-            if zip_dest.exists():
-                try:
-                    zip_dest.unlink()
-                except Exception:
-                    pass
-    if last_exc:
-        raise last_exc
-    return None
+            try:
+                zip_dest.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    raise RuntimeError(
+        "Could not download VB-CABLE driver automatically.\n"
+        f"Attempted URLs:\n  - " + "\n  - ".join(attempts) + "\n\n"
+        f"Please download it manually from {VBCABLE_PAGE_URL} and extract into:\n{target_dir}"
+    )
 
 
 def create_airspeaker_virtual_device(target_dir: Optional[Path] = None) -> Tuple[bool, str, bool]:

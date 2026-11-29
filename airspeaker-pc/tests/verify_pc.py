@@ -1763,6 +1763,75 @@ def test_bluetooth_playback_resilience() -> None:
         check(name, False, str(exc))
 
 
+def test_vbcable_dynamic_url_and_arch() -> None:
+    name = "VB-CABLE dynamic URL discovery, 404 fallback & arch installer selection"
+    try:
+        import io
+        import tempfile
+        import urllib.error
+        import zipfile
+        from unittest.mock import patch
+        import virtual_device
+
+        sample_html = '''
+        <a href="/Download_CABLE/VBCABLE_Driver_Pack43.zip">Old</a>
+        <a href="https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip">New</a>
+        '''
+        parsed = virtual_device._parse_vbcable_urls_from_html(sample_html)
+        if len(parsed) < 2 or "Pack46" not in parsed[0] or "Pack43" not in parsed[1]:
+            check(name, False, f"Unexpected URL ordering: {parsed}")
+            return
+
+        # Test 404 fallback -> valid ZIP
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("VBCABLE_Setup_x64.exe", b"MZ_DUMMY_EXE")
+        valid_zip_bytes = buf.getvalue()
+
+        class _FakeResp:
+            status = 200
+            def __init__(self, data: bytes):
+                self._data = data
+            def read(self) -> bytes:
+                return self._data
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        calls = []
+        def _fake_urlopen(req, timeout=30):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            calls.append(url)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return _FakeResp(valid_zip_bytes)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            with patch("virtual_device._discover_vbcable_download_urls", return_value=["https://bad.example/404.zip", "https://good.example/Pack46.zip"]), \
+                 patch("urllib.request.urlopen", side_effect=_fake_urlopen), \
+                 patch("platform.machine", return_value="AMD64"):
+                exe = virtual_device._download_vbcable_driver(td_path)
+                if not exe or exe.name != "VBCABLE_Setup_x64.exe":
+                    check(name, False, f"Fallback download failed: exe={exe}")
+                    return
+
+            # Test arch selection
+            (td_path / "VBCABLE_Setup_arm64.exe").write_bytes(b"ARM64")
+            (td_path / "VBCABLE_Setup.exe").write_bytes(b"X86")
+            if virtual_device._pick_vbcable_installer(td_path, "ARM64").name != "VBCABLE_Setup_arm64.exe":
+                check(name, False, "ARM64 installer selection failed")
+                return
+            if virtual_device._pick_vbcable_installer(td_path, "x86").name != "VBCABLE_Setup.exe":
+                check(name, False, "x86 installer selection failed")
+                return
+
+        check(name, True, "Pack46>Pack43 ordering, 404->200 ZIP fallback & x64/arm64/x86 selection verified")
+    except Exception as exc:
+        check(name, False, str(exc))
+
+
 def main() -> None:
     print("=" * 60)
     print("Air Speaker PC - Verification Tests")
@@ -1795,6 +1864,7 @@ def main() -> None:
     test_defaults_and_party_host_isolation()
     test_virtual_speaker_identity_and_routing()
     test_bluetooth_playback_resilience()
+    test_vbcable_dynamic_url_and_arch()
 
     print()
     print("=" * 60)
