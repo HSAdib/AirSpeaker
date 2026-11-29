@@ -402,9 +402,6 @@ class AirSpeakerApp:
 
     def _deferred_startup_init(self) -> None:
         self._refresh_adapters()
-        if self.use_virtual_speaker_var.get():
-            VirtualOutputRouter.activate_virtual_output(self.cfg)
-
         self._refresh_audio_devices()
         self._refresh_pc_outputs()
         self._check_virtual_device_status()
@@ -1611,9 +1608,8 @@ class AirSpeakerApp:
 
     def _refresh_all_devices(self) -> None:
         self._refresh_adapters()
-        if self.use_virtual_speaker_var.get():
+        if self.use_virtual_speaker_var.get() and (self._normal_streaming or self._party_streaming):
             VirtualOutputRouter.activate_virtual_output(self.cfg)
-
         self._refresh_audio_devices()
         self._refresh_pc_outputs()
         self._check_virtual_device_status()
@@ -3301,6 +3297,8 @@ class AirSpeakerApp:
                 self._opus_encoder = None
 
             self._streaming = False
+            if self.cfg.get("virtual_output_active"):
+                VirtualOutputRouter.restore_physical_output(self.cfg)
             self._peak_level = 0.0
             self.pps_var.set("TX Packets: 0/s")
             self._level_canvas.coords(self._level_bar, 0, 0, 0, 12)
@@ -3954,15 +3952,21 @@ class AirSpeakerApp:
                                 f"🎧 Playing Host {host_ip}:{port} • {data} pkts/s{ext_suffix}"
                             )
                     elif kind == "driver_done":
-                        ok, msg = data
+                        if len(data) == 3:
+                            ok, msg, silent = data
+                        else:
+                            ok, msg = data
+                            silent = False
+                        self._check_virtual_device_status()
+                        self._refresh_audio_devices()
+                        self._refresh_pc_outputs()
                         if ok:
-                            messagebox.showinfo("Virtual Audio Setup", msg)
-                            self._check_virtual_device_status()
-                            self._refresh_audio_devices()
-                            self._refresh_pc_outputs()
+                            if not silent:
+                                messagebox.showinfo("Virtual Audio Setup", msg)
                             self._status_set("VIRTUAL AUDIO READY", ACCENT)
                         else:
-                            messagebox.showerror("Virtual Audio Error", msg)
+                            if not silent:
+                                messagebox.showerror("Virtual Audio Error", msg)
                             self._status_set("VIRTUAL AUDIO FAILED", ERROR_COLOR)
                     elif kind == "os_vol":
                         self._apply_os_volume_state(data)
@@ -4428,13 +4432,13 @@ class AirSpeakerApp:
 
     def _switch_to_virtual_speaker(self) -> None:
         if VirtualOutputRouter.activate_virtual_output(self.cfg):
-            self._status_set("Switched PC output to AirSpeaker Virtual Speaker", GREEN)
+            self._status_set("Switched PC output to AirSpeaker Virtual Speaker", ACCENT)
         else:
             messagebox.showwarning("Virtual Speaker", "AirSpeaker Virtual Speaker is not installed or active.")
 
     def _restore_pc_speakers(self) -> None:
         if VirtualOutputRouter.restore_physical_output(self.cfg):
-            self._status_set("Restored PC physical speakers", GREEN)
+            self._status_set("Restored PC physical speakers", ACCENT)
         else:
             messagebox.showwarning("Virtual Speaker", "Could not restore physical speakers automatically.")
 

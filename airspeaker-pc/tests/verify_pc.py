@@ -1848,6 +1848,176 @@ def test_v112_settings_and_auto_provision() -> None:
         check(name, False, str(exc))
 
 
+import unittest
+
+
+class RegressionFixesTest(unittest.TestCase):
+    """Regression tests for the 4 PC app runtime fixes."""
+
+    def _make_mock_ui_app(self):
+        from unittest.mock import MagicMock
+        import queue as _q
+        app = MagicMock()
+        app._ui_queue = _q.Queue()
+        app.cfg = {"virtual_output_active": False}
+        app._normal_streaming = False
+        app._party_streaming = False
+        app._streaming = False
+        app.use_virtual_speaker_var = MagicMock()
+        app.use_virtual_speaker_var.get.return_value = True
+        return app
+
+    # 1. _process_ui_queue handles both 2-tuple and 3-tuple driver_done events
+    def test_process_ui_queue_driver_done_2_and_3_tuples(self):
+        from unittest.mock import patch
+        import ui
+
+        AppCls = ui.AirSpeakerApp
+
+        # Case A: 3-tuple silent auto-provision success (no modal popup)
+        app = self._make_mock_ui_app()
+        app._ui_queue.put(("driver_done", (True, "Installed silently", True)))
+        with patch.object(ui, "messagebox") as mock_mb:
+            AppCls._process_ui_queue(app)
+            mock_mb.showinfo.assert_not_called()
+            mock_mb.showerror.assert_not_called()
+        app._check_virtual_device_status.assert_called_once()
+        app._refresh_audio_devices.assert_called_once()
+        app._refresh_pc_outputs.assert_called_once()
+        app._status_set.assert_called_with("VIRTUAL AUDIO READY", ui.ACCENT)
+
+        # Case B: 3-tuple non-silent success (shows info popup)
+        app = self._make_mock_ui_app()
+        app._ui_queue.put(("driver_done", (True, "Setup complete", False)))
+        with patch.object(ui, "messagebox") as mock_mb:
+            AppCls._process_ui_queue(app)
+            mock_mb.showinfo.assert_called_once_with("Virtual Audio Setup", "Setup complete")
+        app._status_set.assert_called_with("VIRTUAL AUDIO READY", ui.ACCENT)
+
+        # Case C: 2-tuple failure (shows error popup and updates status strip)
+        app = self._make_mock_ui_app()
+        app._ui_queue.put(("driver_done", (False, "Install failed")))
+        with patch.object(ui, "messagebox") as mock_mb:
+            AppCls._process_ui_queue(app)
+            mock_mb.showerror.assert_called_once_with("Virtual Audio Error", "Install failed")
+        app._status_set.assert_called_with("VIRTUAL AUDIO FAILED", ui.ERROR_COLOR)
+
+    # 2. No NameError on undefined GREEN in virtual/physical speaker toggles
+    def test_speaker_switch_and_restore_use_defined_colors(self):
+        import ast
+        from unittest.mock import patch
+        import ui
+
+        AppCls = ui.AirSpeakerApp
+        app = self._make_mock_ui_app()
+
+        with patch.object(ui.VirtualOutputRouter, "activate_virtual_output", return_value=True), \
+             patch.object(ui.VirtualOutputRouter, "restore_physical_output", return_value=True):
+            AppCls._switch_to_virtual_speaker(app)
+            self.assertEqual(app._status_set.call_args[0][1], ui.ACCENT)
+
+            AppCls._restore_pc_speakers(app)
+            self.assertEqual(app._status_set.call_args[0][1], ui.ACCENT)
+
+        if "GREEN" not in ui.__dict__:
+            tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "ui.py").read_text(encoding="utf-8"))
+            green_refs = [
+                n for n in ast.walk(tree)
+                if isinstance(n, ast.Name) and n.id == "GREEN" and isinstance(n.ctx, ast.Load)
+            ]
+            self.assertEqual(green_refs, [], "Found undefined GREEN reference(s) in src/ui.py")
+
+    # 3. PC speakers are not muted on startup/idle refresh and are restored in _stop_stream
+    def test_virtual_output_not_activated_when_idle_and_restored_on_stop(self):
+        import ast
+        from unittest.mock import patch
+        import ui
+
+        AppCls = ui.AirSpeakerApp
+
+        app = self._make_mock_ui_app()
+        with patch.object(ui.VirtualOutputRouter, "activate_virtual_output") as mock_activate:
+            AppCls._deferred_startup_init(app)
+            mock_activate.assert_not_called()
+
+        app = self._make_mock_ui_app()
+        with patch.object(ui.VirtualOutputRouter, "activate_virtual_output") as mock_activate:
+            AppCls._refresh_all_devices(app)
+            mock_activate.assert_not_called()
+
+        app = self._make_mock_ui_app()
+        app._normal_streaming = True
+        with patch.object(ui.VirtualOutputRouter, "activate_virtual_output") as mock_activate:
+            AppCls._refresh_all_devices(app)
+            mock_activate.assert_called_once_with(app.cfg)
+
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "ui.py").read_text(encoding="utf-8"))
+        stop_funcs = [
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.FunctionDef) and n.name == "_stop_stream"
+        ]
+        self.assertTrue(stop_funcs, "Expected _stop_stream in src/ui.py")
+        restore_calls = [
+            n for n in ast.walk(stop_funcs[0])
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "restore_physical_output"
+        ]
+        self.assertTrue(
+            restore_calls,
+            "_stop_stream must call VirtualOutputRouter.restore_physical_output when streaming stops",
+        )
+
+    # 4. AudioReceiver initializes and sets _is_bluetooth_output for the 60 ms BT buffer floor
+    def test_audio_receiver_bluetooth_flag_initialized_and_wired(self):
+        import ast
+        import inspect
+        import audio_output
+
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "audio_output.py").read_text(encoding="utf-8"))
+        receiver_cls = next(
+            (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AudioReceiver"),
+            None,
+        )
+        self.assertIsNotNone(receiver_cls, "AudioReceiver class not found in src/audio_output.py")
+
+        methods = {
+            n.name: n for n in receiver_cls.body if isinstance(n, ast.FunctionDef)
+        }
+
+        def _count_bt_flag_assignments(func_node):
+            count = 0
+            for node in ast.walk(func_node):
+                targets = []
+                if isinstance(node, ast.Assign):
+                    targets = node.targets
+                elif isinstance(node, ast.AnnAssign):
+                    targets = [node.target]
+                for t in targets:
+                    if (
+                        isinstance(t, ast.Attribute)
+                        and isinstance(t.value, ast.Name)
+                        and t.value.id == "self"
+                        and t.attr == "_is_bluetooth_output"
+                    ):
+                        count += 1
+            return count
+
+        self.assertGreaterEqual(_count_bt_flag_assignments(methods["__init__"]), 1)
+        self.assertGreaterEqual(_count_bt_flag_assignments(methods["_open_audio_sink"]), 2)
+
+        recv = audio_output.AudioReceiver()
+        self.assertFalse(recv._is_bluetooth_output)
+        recv._is_bluetooth_output = False
+        wired_min = recv._compute_buffer_packet_bounds()[0]
+        recv._is_bluetooth_output = True
+        bt_min = recv._compute_buffer_packet_bounds()[0]
+        self.assertGreaterEqual(bt_min, wired_min)
+
+        self.assertTrue(audio_output.is_bluetooth_device_name("bluez_output.AA_BB_CC_DD_EE_FF.a2dp-sink"))
+        self.assertFalse(audio_output.is_bluetooth_device_name("Realtek High Definition Audio"))
+
+
 def main() -> None:
     print("=" * 60)
     print("Air Speaker PC - Verification Tests")
@@ -1889,6 +2059,11 @@ def main() -> None:
     failed = sum(1 for _, s in results if s == FAIL)
     print(f"Results: {passed} PASS / {failed} FAIL out of {len(results)} tests")
     print("=" * 60)
+
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(RegressionFixesTest)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        sys.exit(1)
 
     sys.exit(0 if failed == 0 else 1)
 

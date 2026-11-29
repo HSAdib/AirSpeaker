@@ -751,10 +751,8 @@ def remove_airspeaker_virtual_device(cfg: Optional[Dict[str, Any]] = None) -> Tu
         return True, "On macOS, uninstall BlackHole 2ch via 'brew uninstall blackhole-2ch' or Audio MIDI Setup."
 
     target_dir = _virtual_driver_dir()
-    installer_exe = target_dir / "VBCABLE_Setup_x64.exe"
-    if not installer_exe.exists():
-        installer_exe = target_dir / "VBCABLE_Setup.exe"
-    if not installer_exe.exists():
+    installer_exe = _pick_vbcable_installer(target_dir)
+    if installer_exe is None:
         return False, "Virtual driver uninstaller not found in %APPDATA%\\AirSpeaker\\virtual_driver."
 
     try:

@@ -367,6 +367,7 @@ class AudioReceiver:
         self._stream = None
         self._pacat_proc: Optional[subprocess.Popen] = None
         self._dev_rate = SAMPLE_RATE
+        self._is_bluetooth_output: bool = False
         self._dev_channels = CHANNELS
         self._use_float32: bool = False
         self._resampler = None
@@ -478,6 +479,10 @@ class AudioReceiver:
                     cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, env=clean_subprocess_env()
                 )
                 self._dev_rate = SAMPLE_RATE
+                sink_name = self._device_index.split("pulse:", 1)[1] if (
+                    isinstance(self._device_index, str) and self._device_index.startswith("pulse:")
+                ) else ""
+                self._is_bluetooth_output = is_bluetooth_device_name(sink_name)
                 self._dev_channels = CHANNELS
                 self._use_float32 = False
                 return True
@@ -498,6 +503,13 @@ class AudioReceiver:
             self._pa, dev_idx, SAMPLE_RATE, CHANNELS, frames_buf
         )
         if stream is not None:
+            dev_name = ""
+            try:
+                info = self._pa.get_device_info_by_index(dev_idx) if dev_idx is not None else self._pa.get_default_output_device_info()
+                dev_name = info.get("name", "")
+            except Exception:
+                pass
+            self._is_bluetooth_output = is_bluetooth_device_name(dev_name)
             self._stream = stream
             self._dev_rate = rate
             self._dev_channels = ch

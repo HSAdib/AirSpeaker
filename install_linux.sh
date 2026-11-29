@@ -19,6 +19,9 @@ do_uninstall() {
     pkill -f "AirSpeaker" 2>/dev/null || true
     pkill -f "airspeaker-pc/src/main.py" 2>/dev/null || true
 
+    if [ -x "$BIN_DIR/airspeaker" ]; then
+        "$BIN_DIR/airspeaker" --uninstall-virtual-driver 2>/dev/null || true
+    fi
     rm -rf "$INSTALL_BASE"
     rm -f "$BIN_DIR/airspeaker"
     rm -f "$BIN_DIR/airspeaker-uninstall"
