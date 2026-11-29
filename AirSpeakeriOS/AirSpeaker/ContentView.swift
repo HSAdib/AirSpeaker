@@ -1496,6 +1496,24 @@ struct SettingsStudioTab: View {
     }
 }
 
+struct RadioChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: isSelected ? .bold : .regular, design: .monospaced))
+                .foregroundColor(isSelected ? M3.tertiary : Color(white: 0.6))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(isSelected ? Color(red: 0.06, green: 0.13, blue: 0.06) : Color(white: 0.05))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSelected ? M3.tertiary : Color(white: 0.2), lineWidth: 1))
+        }
+    }
+}
+
 struct RadioLine: View {
     let title: String
     let isSelected: Bool
