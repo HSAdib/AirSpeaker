@@ -6,8 +6,20 @@
 //  100% unified with Android (activity_main.xml & MainActivity.kt) and PC Studio.
 //
 
+import AVKit
 import SwiftUI
 import UIKit
+
+struct AudioRoutePickerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.activeTintColor = UIColor(red: 0.482, green: 0.863, blue: 0.659, alpha: 1.0)
+        picker.tintColor = UIColor(red: 0.659, green: 0.780, blue: 0.980, alpha: 1.0)
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
 
 struct DocumentExportPicker: UIViewControllerRepresentable {
     let url: URL
@@ -1290,7 +1302,7 @@ struct SettingsStudioTab: View {
     @State private var showInstallShareSheet: Bool = false
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.2"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
     }
 
     var body: some View {
@@ -1391,11 +1403,29 @@ struct SettingsStudioTab: View {
 
                     RadioLine(title: "AVAudioEngine Low-Latency", isSelected: engine.outputEngineMode == "OBOE_LOW_LATENCY") {
                         engine.outputEngineMode = "OBOE_LOW_LATENCY"
+                        engine.applyAudioSessionMode()
                         engine.sendConfigSync()
                     }
                     RadioLine(title: "Standard AudioUnit Output", isSelected: engine.outputEngineMode == "AUDIOTRACK_STANDARD") {
                         engine.outputEngineMode = "AUDIOTRACK_STANDARD"
+                        engine.applyAudioSessionMode()
                         engine.sendConfigSync()
+                    }
+
+                    Divider().background(Color(white: 0.2))
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("OUTPUT DEVICE:")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(Color(white: 0.7))
+                            Text(engine.activeAudioRouteName)
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(M3.tertiary)
+                        }
+                        Spacer()
+                        AudioRoutePickerView()
+                            .frame(width: 34, height: 34)
                     }
 
                     Divider().background(Color(white: 0.2))
@@ -1425,6 +1455,13 @@ struct SettingsStudioTab: View {
                         set: { engine.stopOnHeadsetDisconnect = $0; engine.sendConfigSync() }
                     )) {
                         Text("Pause stream on headset disconnection")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.white)
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+
+                    Toggle(isOn: $engine.keepScreenAwake) {
+                        Text("Keep screen awake while open")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(.white)
                     }
@@ -1486,6 +1523,19 @@ struct SettingsStudioTab: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(M3.surfaceLow)
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
+
+                    Button(action: {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }) {
+                        Text("🔒 OPEN IOS PERMISSIONS")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(M3.primary)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(Color(white: 0.08))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.primary, lineWidth: 1))
+                    }
                 }
                 .padding(10)
                 .background(M3.surface)

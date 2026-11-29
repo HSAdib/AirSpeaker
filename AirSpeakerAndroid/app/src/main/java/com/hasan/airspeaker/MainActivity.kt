@@ -1629,7 +1629,6 @@ class MainActivity : AppCompatActivity() {
                         syncServeAndPlaySoundMode("QUALITY")
                         currentFrameMs = 10
                         binding.rbPlayerCodecOpus.isChecked = true
-                        binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPartyHostCodecOpus.isChecked = true
                         binding.layoutPartyHostBitrate.visibility = View.VISIBLE
                         val idx = bitrateValues.indexOf("256")
@@ -1650,7 +1649,6 @@ class MainActivity : AppCompatActivity() {
                         syncServeAndPlaySoundMode("GAMING")
                         currentFrameMs = 5
                         binding.rbPlayerCodecOpus.isChecked = true
-                        binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPartyHostCodecOpus.isChecked = true
                         binding.layoutPartyHostBitrate.visibility = View.VISIBLE
                         val idx = bitrateValues.indexOf("128")
@@ -1670,7 +1668,6 @@ class MainActivity : AppCompatActivity() {
                     try {
                         syncServeAndPlaySoundMode("BALANCED")
                         currentFrameMs = 5
-                        binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPartyHostCodecOpus.isChecked = true
                         binding.layoutPartyHostBitrate.visibility = View.VISIBLE
@@ -1766,7 +1763,6 @@ class MainActivity : AppCompatActivity() {
             suppressSync = true
             try {
                 syncServeAndPlaySoundMode("CUSTOM")
-                binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecPcm.isChecked = !isOpus
                 binding.rbPartyHostCodecOpus.isChecked = isOpus
@@ -2727,7 +2723,6 @@ class MainActivity : AppCompatActivity() {
             }
             if (json.has("codec")) {
                 val isOpus = (json.getInt("codec") == 1)
-                binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecPcm.isChecked = !isOpus
                 binding.rbPartyHostCodecOpus.isChecked = isOpus

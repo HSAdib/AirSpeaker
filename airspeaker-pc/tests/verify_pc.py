@@ -1839,7 +1839,7 @@ def test_v112_settings_and_auto_provision() -> None:
         import version
         import virtual_device
 
-        assert version.APP_VERSION == "1.2.2", f"Expected 1.2.2, got {version.APP_VERSION}"
+        assert version.APP_VERSION == "1.3.0", f"Expected 1.3.0, got {version.APP_VERSION}"
         assert "virtual_driver_auto_provisioned" in config._DEFAULTS, "Missing virtual_driver_auto_provisioned default"
         assert callable(getattr(virtual_device, "is_process_elevated", None)), "Missing is_process_elevated()"
         assert callable(getattr(virtual_device, "has_airspeaker_virtual_speaker", None)), "Missing has_airspeaker_virtual_speaker()"
@@ -2026,6 +2026,63 @@ class RegressionFixesTest(unittest.TestCase):
         self.assertTrue(virtual_device.is_airspeaker_virtual_name("BlackHole 2ch"))
         self.assertFalse(virtual_device.is_airspeaker_virtual_name("BlackHole 16ch"))
         self.assertTrue(virtual_device.is_airspeaker_virtual_name("AirSpeaker_Sink"))
+
+    # 6. macOS & Linux VirtualOutputRouter + Android Settings Updates ordering
+    def test_v130_macos_linux_routing_and_android_settings_order(self):
+        import subprocess
+        from unittest.mock import MagicMock, patch
+        import virtual_device
+        import win_volume
+
+        # A. macOS VirtualOutputRouter activation & restoration
+        cfg_mac = {"previous_default_output_id": "", "virtual_output_active": False}
+        mac_devs = [
+            {"id": 10, "uid": "BuiltInSpeakerDevice", "name": "MacBook Pro Speakers", "is_default": True},
+            {"id": 20, "uid": "BlackHole2ch_UID", "name": "BlackHole 2ch", "is_default": False},
+        ]
+        mac_switched = []
+        with patch.object(virtual_device, "_IS_MAC", True), \
+             patch.object(virtual_device, "_IS_WIN", False), \
+             patch.object(virtual_device, "_IS_LINUX", False), \
+             patch("virtual_device.save_config"), \
+             patch("win_volume.list_macos_output_devices", return_value=mac_devs), \
+             patch("win_volume.get_macos_default_output_uid", return_value="BuiltInSpeakerDevice"), \
+             patch("win_volume.set_macos_default_output_device", side_effect=lambda u: mac_switched.append(u) or True):
+            self.assertTrue(virtual_device.VirtualOutputRouter.activate_virtual_output(cfg_mac))
+            self.assertEqual(cfg_mac["previous_default_output_id"], "BuiltInSpeakerDevice")
+            self.assertTrue(cfg_mac["virtual_output_active"])
+            self.assertEqual(mac_switched[-1], "BlackHole2ch_UID")
+
+            # Must NOT overwrite previous_default_output_id if BlackHole 2ch is already default
+            with patch("win_volume.get_macos_default_output_uid", return_value="BlackHole2ch_UID"):
+                virtual_device.VirtualOutputRouter.activate_virtual_output(cfg_mac)
+                self.assertEqual(cfg_mac["previous_default_output_id"], "BuiltInSpeakerDevice")
+
+            self.assertTrue(virtual_device.VirtualOutputRouter.restore_physical_output(cfg_mac))
+            self.assertFalse(cfg_mac["virtual_output_active"])
+            self.assertEqual(mac_switched[-1], "BuiltInSpeakerDevice")
+
+        # B. Linux set_linux_default_sink migrates sink-inputs + wpctl fallback
+        with patch.object(win_volume, "_IS_LINUX", True), \
+             patch("shutil.which", side_effect=lambda cmd: "/usr/bin/pactl" if cmd == "pactl" else None), \
+             patch("win_volume._move_linux_sink_inputs") as mock_move, \
+             patch("subprocess.run", return_value=MagicMock(returncode=0)):
+            self.assertTrue(win_volume.set_linux_default_sink("AirSpeaker_Sink"))
+            mock_move.assert_called_once_with("AirSpeaker_Sink")
+
+        with patch.object(win_volume, "_IS_LINUX", True), \
+             patch("shutil.which", side_effect=lambda cmd: "/usr/bin/wpctl" if cmd == "wpctl" else None), \
+             patch("subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
+            self.assertTrue(win_volume.set_linux_default_sink("42"))
+            mock_run.assert_called_once()
+
+        # C. Android layoutSettingsTab places btnCheckForUpdates before rgOutputEngine
+        xml_path = Path(__file__).resolve().parents[2] / "AirSpeakerAndroid" / "app" / "src" / "main" / "res" / "layout" / "activity_main.xml"
+        xml_text = xml_path.read_text(encoding="utf-8")
+        settings_start = xml_text.index('android:id="@+id/layoutSettingsTab"')
+        btn_idx = xml_text.index('android:id="@+id/btnCheckForUpdates"', settings_start)
+        rg_idx = xml_text.index('android:id="@+id/rgOutputEngine"', settings_start)
+        self.assertLess(btn_idx, rg_idx, "btnCheckForUpdates must appear before rgOutputEngine in layoutSettingsTab")
 
 
 def main() -> None:

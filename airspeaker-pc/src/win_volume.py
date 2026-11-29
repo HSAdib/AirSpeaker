@@ -526,32 +526,324 @@ def set_default_output_device(device_id: str) -> bool:
         _release_com_ptrs(policy_cfg)
 
 
-def get_linux_default_sink() -> Optional[str]:
-    """Return the current default PulseAudio/PipeWire sink name on Linux."""
-    if not _IS_LINUX or not shutil.which("pactl"):
-        return None
+def _fourcc(code: str) -> int:
+    return (ord(code[0]) << 24) | (ord(code[1]) << 16) | (ord(code[2]) << 8) | ord(code[3])
+
+
+class _AudioObjectPropertyAddress(Structure):
+    _fields_ = [
+        ("mSelector", ctypes.c_uint32),
+        ("mScope", ctypes.c_uint32),
+        ("mElement", ctypes.c_uint32),
+    ]
+
+
+_CA_LIB = None
+_CF_LIB = None
+
+
+def _load_macos_audio_libs():
+    global _CA_LIB, _CF_LIB
+    if not _IS_MAC:
+        return None, None
+    if _CA_LIB is not None and _CF_LIB is not None:
+        return _CA_LIB, _CF_LIB
     try:
-        res = subprocess.run(
-            ["pactl", "get-default-sink"],
-            capture_output=True, text=True, timeout=2, env=clean_subprocess_env()
-        )
-        if res.returncode == 0:
-            sink = res.stdout.strip()
-            return sink or None
-    except Exception:
-        pass
+        ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+
+        addr_ptr = POINTER(_AudioObjectPropertyAddress)
+        u32 = ctypes.c_uint32
+        u32_ptr = POINTER(u32)
+
+        ca.AudioObjectGetPropertyDataSize.argtypes = [u32, addr_ptr, u32, c_void_p, u32_ptr]
+        ca.AudioObjectGetPropertyDataSize.restype = ctypes.c_int32
+
+        ca.AudioObjectGetPropertyData.argtypes = [u32, addr_ptr, u32, c_void_p, u32_ptr, c_void_p]
+        ca.AudioObjectGetPropertyData.restype = ctypes.c_int32
+
+        ca.AudioObjectSetPropertyData.argtypes = [u32, addr_ptr, u32, c_void_p, u32, c_void_p]
+        ca.AudioObjectSetPropertyData.restype = ctypes.c_int32
+
+        cf.CFStringGetCString.argtypes = [c_void_p, ctypes.c_char_p, ctypes.c_long, u32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFRelease.argtypes = [c_void_p]
+        cf.CFRelease.restype = None
+
+        _CA_LIB, _CF_LIB = ca, cf
+        return ca, cf
+    except Exception as exc:
+        logger.debug("Could not load macOS CoreAudio/CoreFoundation frameworks: %s", exc)
+        return None, None
+
+
+def _cfstring_to_str(cf, cf_ref: c_void_p) -> str:
+    if not cf_ref or not cf_ref.value:
+        return ""
+    try:
+        buf = ctypes.create_string_buffer(512)
+        ok = cf.CFStringGetCString(cf_ref, buf, 512, 0x08000100)  # kCFStringEncodingUTF8
+        return buf.value.decode("utf-8", errors="replace") if ok else ""
+    finally:
+        try:
+            cf.CFRelease(cf_ref)
+        except Exception:
+            pass
+
+
+def _macos_get_device_cfstring(ca, cf, dev_id: int, selector: int) -> str:
+    addr = _AudioObjectPropertyAddress(selector, _fourcc("glob"), 0)
+    cf_ref = c_void_p()
+    size = ctypes.c_uint32(ctypes.sizeof(c_void_p))
+    if ca.AudioObjectGetPropertyData(dev_id, byref(addr), 0, None, byref(size), byref(cf_ref)) == 0:
+        return _cfstring_to_str(cf, cf_ref)
+    return ""
+
+
+def _macos_get_default_output_device_id() -> Optional[int]:
+    ca, _ = _load_macos_audio_libs()
+    if not ca:
+        return None
+    addr = _AudioObjectPropertyAddress(_fourcc("dOut"), _fourcc("glob"), 0)
+    dev_id = ctypes.c_uint32(0)
+    size = ctypes.c_uint32(ctypes.sizeof(dev_id))
+    if ca.AudioObjectGetPropertyData(1, byref(addr), 0, None, byref(size), byref(dev_id)) == 0 and dev_id.value:
+        return int(dev_id.value)
     return None
 
 
-def set_linux_default_sink(sink_name: str) -> bool:
-    """Switch the default PulseAudio/PipeWire sink on Linux."""
-    if not _IS_LINUX or not sink_name or not shutil.which("pactl"):
+def list_macos_output_devices() -> List[Dict[str, Any]]:
+    """
+    Enumerate active macOS CoreAudio output devices natively via CoreAudio.framework.
+    Returns list of dicts: [{"id": int, "uid": str, "name": str, "is_default": bool}].
+    """
+    if not _IS_MAC:
+        return []
+    ca, cf = _load_macos_audio_libs()
+    if not ca or not cf:
+        return []
+
+    default_id = _macos_get_default_output_device_id()
+    addr_devs = _AudioObjectPropertyAddress(_fourcc("dev#"), _fourcc("glob"), 0)
+    data_size = ctypes.c_uint32(0)
+    if ca.AudioObjectGetPropertyDataSize(1, byref(addr_devs), 0, None, byref(data_size)) != 0 or data_size.value == 0:
+        return []
+
+    count = data_size.value // ctypes.sizeof(ctypes.c_uint32)
+    dev_ids = (ctypes.c_uint32 * count)()
+    if ca.AudioObjectGetPropertyData(1, byref(addr_devs), 0, None, byref(data_size), byref(dev_ids)) != 0:
+        return []
+
+    results: List[Dict[str, Any]] = []
+    addr_streams = _AudioObjectPropertyAddress(_fourcc("stm#"), _fourcc("outp"), 0)
+    for i in range(count):
+        did = int(dev_ids[i])
+        stream_size = ctypes.c_uint32(0)
+        if ca.AudioObjectGetPropertyDataSize(did, byref(addr_streams), 0, None, byref(stream_size)) != 0 or stream_size.value == 0:
+            continue
+        name = _macos_get_device_cfstring(ca, cf, did, _fourcc("lnam"))
+        uid = _macos_get_device_cfstring(ca, cf, did, _fourcc("uid "))
+        if not name and not uid:
+            continue
+        results.append({
+            "id": did,
+            "uid": uid or str(did),
+            "name": name or uid,
+            "is_default": (did == default_id),
+        })
+    return results
+
+
+def get_macos_default_output_uid() -> Optional[str]:
+    """Return the stable CoreAudio UID of the current macOS default output device."""
+    if not _IS_MAC:
+        return None
+    for dev in list_macos_output_devices():
+        if dev.get("is_default"):
+            return dev.get("uid")
+    return None
+
+
+def set_macos_default_output_device(uid_or_name: str) -> bool:
+    """
+    Switch macOS default output and system output device natively via CoreAudio.
+    Accepts a CoreAudio UID, exact device name, or substring name.
+    """
+    if not _IS_MAC or not uid_or_name:
         return False
+    ca, _ = _load_macos_audio_libs()
+    if not ca:
+        return False
+
+    devices = list_macos_output_devices()
+    target_id: Optional[int] = None
+    needle = uid_or_name.strip().lower()
+
+    for dev in devices:
+        if (dev.get("uid") or "").lower() == needle:
+            target_id = int(dev["id"])
+            break
+    if target_id is None:
+        for dev in devices:
+            if (dev.get("name") or "").lower() == needle:
+                target_id = int(dev["id"])
+                break
+    if target_id is None:
+        for dev in devices:
+            if needle in (dev.get("name") or "").lower():
+                target_id = int(dev["id"])
+                break
+
+    if target_id is None:
+        return False
+
+    val = ctypes.c_uint32(target_id)
+    size = ctypes.c_uint32(ctypes.sizeof(val))
+    ok_any = False
+    for sel in (_fourcc("dOut"), _fourcc("sOut")):
+        addr = _AudioObjectPropertyAddress(sel, _fourcc("glob"), 0)
+        if ca.AudioObjectSetPropertyData(1, byref(addr), 0, None, size, byref(val)) == 0:
+            ok_any = True
+    return ok_any
+
+
+def _parse_wpctl_sinks() -> List[Dict[str, Any]]:
+    """Fallback parser for PipeWire/WirePlumber sinks when pactl is unavailable."""
+    if not _IS_LINUX or not shutil.which("wpctl"):
+        return []
+    try:
+        res = subprocess.run(["wpctl", "status"], capture_output=True, text=True, timeout=2, env=clean_subprocess_env())
+        if res.returncode != 0:
+            return []
+        sinks: List[Dict[str, Any]] = []
+        in_audio = False
+        in_sinks = False
+        for raw_line in res.stdout.splitlines():
+            stripped = raw_line.strip()
+            if stripped.startswith("Audio"):
+                in_audio = True
+                continue
+            if in_audio and stripped.startswith(("Video", "Settings")):
+                break
+            if not in_audio:
+                continue
+            if "Sinks:" in stripped:
+                in_sinks = True
+                continue
+            if in_sinks:
+                if any(h in stripped for h in ("Sources:", "Filters:", "Streams:", "Endpoints:")):
+                    break
+                m = re.search(r"(\*)?\s*(\d+)\.\s+([^\[]+)", stripped)
+                if m:
+                    sinks.append({
+                        "wpctl_id": m.group(2),
+                        "name": m.group(3).strip(),
+                        "is_default": bool(m.group(1)),
+                    })
+        return sinks
+    except Exception:
+        return []
+
+
+def list_linux_sinks() -> List[Dict[str, Any]]:
+    """Return available PulseAudio/PipeWire sinks as [{"id": str, "name": str, "is_default": bool}]."""
+    if not _IS_LINUX:
+        return []
+    if shutil.which("pactl"):
+        def_sink = get_linux_default_sink() or ""
+        try:
+            res = subprocess.run(
+                ["pactl", "list", "short", "sinks"],
+                capture_output=True, text=True, timeout=2, env=clean_subprocess_env()
+            )
+            if res.returncode == 0:
+                sinks = []
+                for line in res.stdout.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) >= 2:
+                        name = parts[1].strip()
+                        sinks.append({"id": name, "name": name, "is_default": (name == def_sink)})
+                return sinks
+        except Exception:
+            pass
+    wp_sinks = _parse_wpctl_sinks()
+    return [{"id": s["wpctl_id"], "name": s["name"], "is_default": s["is_default"]} for s in wp_sinks]
+
+
+def get_linux_default_sink() -> Optional[str]:
+    """Return the current default PulseAudio/PipeWire sink name (or wpctl ID) on Linux."""
+    if not _IS_LINUX:
+        return None
+    if shutil.which("pactl"):
+        try:
+            res = subprocess.run(
+                ["pactl", "get-default-sink"],
+                capture_output=True, text=True, timeout=2, env=clean_subprocess_env()
+            )
+            if res.returncode == 0:
+                sink = res.stdout.strip()
+                if sink:
+                    return sink
+        except Exception:
+            pass
+    for s in _parse_wpctl_sinks():
+        if s.get("is_default"):
+            return s.get("wpctl_id")
+    return None
+
+
+def _move_linux_sink_inputs(sink_name: str) -> None:
+    """Move all active PulseAudio/PipeWire playback streams to sink_name immediately."""
+    if not _IS_LINUX or not sink_name or not shutil.which("pactl"):
+        return
     try:
         res = subprocess.run(
-            ["pactl", "set-default-sink", sink_name],
+            ["pactl", "list", "short", "sink-inputs"],
             capture_output=True, text=True, timeout=2, env=clean_subprocess_env()
         )
-        return res.returncode == 0
+        if res.returncode != 0:
+            return
+        for line in res.stdout.splitlines():
+            parts = line.split("\t")
+            if parts and parts[0].strip().isdigit():
+                subprocess.run(
+                    ["pactl", "move-sink-input", parts[0].strip(), sink_name],
+                    capture_output=True, timeout=2, env=clean_subprocess_env()
+                )
     except Exception:
+        pass
+
+
+def set_linux_default_sink(sink_name: str) -> bool:
+    """Switch the default PulseAudio/PipeWire sink on Linux and migrate active streams."""
+    if not _IS_LINUX or not sink_name:
         return False
+    if shutil.which("pactl"):
+        try:
+            res = subprocess.run(
+                ["pactl", "set-default-sink", sink_name],
+                capture_output=True, text=True, timeout=2, env=clean_subprocess_env()
+            )
+            if res.returncode == 0:
+                _move_linux_sink_inputs(sink_name)
+                return True
+        except Exception:
+            pass
+    if shutil.which("wpctl"):
+        target_id = sink_name if sink_name.isdigit() else None
+        if target_id is None:
+            low = sink_name.lower()
+            for s in _parse_wpctl_sinks():
+                if low in s["name"].lower():
+                    target_id = s["wpctl_id"]
+                    break
+        if target_id:
+            try:
+                res = subprocess.run(
+                    ["wpctl", "set-default", target_id],
+                    capture_output=True, text=True, timeout=2, env=clean_subprocess_env()
+                )
+                return res.returncode == 0
+            except Exception:
+                pass
+    return False

@@ -112,28 +112,35 @@ def _run_elevated_ps1(script_path: Path, timeout: int = 180) -> subprocess.Compl
     )
 
 
+def _find_brew() -> Optional[str]:
+    for cand in (shutil.which("brew"), "/opt/homebrew/bin/brew", "/usr/local/bin/brew"):
+        if cand and os.path.exists(cand):
+            return cand
+    return None
+
+
 def setup_macos_virtual_audio() -> Tuple[bool, str]:
     """
-    Install BlackHole 2ch on macOS via Homebrew (if brew is present on Apple Silicon)
-    or download and open the official BlackHole pkg installer.
+    Install BlackHole 2ch on macOS via Homebrew (Apple Silicon & Intel)
+    or download and open the official BlackHole 2ch pkg installer.
     """
-    is_apple_silicon = platform.machine().lower() in ("arm64", "aarch64")
-    if shutil.which("brew") and is_apple_silicon:
+    brew_bin = _find_brew()
+    if brew_bin:
         try:
-            res = subprocess.run(["brew", "install", "--cask", "blackhole-2ch"], capture_output=True, text=True, timeout=120)
+            res = subprocess.run([brew_bin, "install", "--cask", "blackhole-2ch"], capture_output=True, text=True, timeout=180)
             if res.returncode == 0:
-                return True, "Installed BlackHole 2ch virtual audio driver via Homebrew!\nClick [ ↻ Rescan Devices ] in AirSpeaker."
+                return True, "Installed BlackHole 2ch virtual audio driver via Homebrew!\nClick ↻ Refresh in AirSpeaker Settings."
         except Exception:
             pass
 
     pkg_url = "https://existential.audio/downloads/BlackHole2ch-0.6.0.pkg"
     pkg_path = Path("/tmp/BlackHole2ch.pkg")
     try:
-        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.0"})
+        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.3.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             pkg_path.write_bytes(resp.read())
         subprocess.Popen(["open", str(pkg_path)])
-        return True, "Downloaded BlackHole 2ch installer!\nPlease complete the installer window, then click [ ↻ Rescan Devices ] in AirSpeaker."
+        return True, "Downloaded BlackHole 2ch installer!\nComplete the installer window, then click ↻ Refresh in AirSpeaker."
     except Exception as exc:
         try:
             webbrowser.open("https://existential.audio/blackhole/")
@@ -142,7 +149,7 @@ def setup_macos_virtual_audio() -> Tuple[bool, str]:
         return False, (
             f"Could not download BlackHole 2ch automatically: {exc}\n\n"
             "Opened the BlackHole download page in your browser.\n"
-            "Please download and run the installer, then click [ ↻ Rescan Devices ] in AirSpeaker."
+            "Download and run the installer, then click ↻ Refresh in AirSpeaker."
         )
 
 
@@ -152,11 +159,11 @@ def _linux_module_file() -> Path:
 
 def setup_linux_virtual_audio() -> Tuple[bool, str]:
     """
-    Create PipeWire / PulseAudio virtual devices on Linux via pactl:
-      • AirSpeaker_Sink (Virtual Speaker for isolated PC -> Phone streaming)
+    Create PipeWire / PulseAudio virtual speaker on Linux via pactl:
+      • AirSpeaker_Sink (48 kHz Stereo Virtual Speaker for isolated PC -> Phone streaming)
     """
     if not shutil.which("pactl"):
-        return False, "pactl not found. Please install 'pulseaudio-utils' or 'pipewire-pulse'."
+        return False, "pactl not found. Install 'pipewire-pulse' or 'pulseaudio-utils' (e.g., sudo apt install pulseaudio-utils or sudo pacman -S pipewire-pulse)."
 
     try:
         existing_sinks = subprocess.run(
@@ -170,6 +177,8 @@ def setup_linux_virtual_audio() -> Tuple[bool, str]:
             res = subprocess.run([
                 "pactl", "load-module", "module-null-sink",
                 f"sink_name={AIRSPEAKER_LINUX_SINK_NAME}",
+                "rate=48000",
+                "channels=2",
                 f"sink_properties=device.description=\"{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}\""
             ], check=True, capture_output=True, text=True, timeout=3, env=clean_subprocess_env())
             mod_id = (res.stdout or "").strip()
@@ -179,9 +188,9 @@ def setup_linux_virtual_audio() -> Tuple[bool, str]:
                 mod_file.write_text(mod_id, encoding="utf-8")
 
         msg = (
-            "Linux PipeWire/PulseAudio virtual device is active!\n\n"
+            "Linux PipeWire/PulseAudio virtual speaker is active!\n\n"
             f"• Virtual Speaker: '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' ({AIRSPEAKER_LINUX_SINK_NAME})\n"
-            f"• Select '{AIRSPEAKER_LINUX_SINK_NAME}.monitor' as capture source to stream PC audio to Phone."
+            "• Active playback streams will route automatically when 'Mute Linux speakers while serving' is enabled."
         )
         return True, msg
     except Exception as exc:
@@ -197,33 +206,55 @@ def detect_virtual_devices() -> List[Dict[str, Any]]:
     results: List[Dict[str, Any]] = []
     seen_names = set()
 
-    if _IS_LINUX and shutil.which("pactl"):
+    if _IS_LINUX:
         try:
-            from win_volume import get_linux_default_sink
-            def_sink = get_linux_default_sink() or ""
-            res = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=2, env=clean_subprocess_env())
-            if res.returncode == 0:
-                for line in res.stdout.splitlines():
-                    parts = line.split("\t")
-                    if len(parts) >= 2:
-                        name = parts[1].strip()
-                        is_virt = any(k in name.lower() for k in ("airspeaker", "phonespeaker", "null", "virtual", "cable"))
-                        is_as = (name == AIRSPEAKER_LINUX_SINK_NAME) or is_airspeaker_virtual_name(name)
-                        results.append({
-                            "index": f"pulse:{name}",
-                            "name": f"[PipeWire/Pulse] {name}",
-                            "is_virtual": is_virt,
-                            "is_airspeaker_virtual": is_as,
-                            "is_default": (name == def_sink),
-                            "is_output": True,
-                            "is_input": False,
-                            "endpoint_id": name,
-                        })
-                        seen_names.add(name.lower())
+            from win_volume import list_linux_sinks
+            for s in list_linux_sinks():
+                name = s.get("name", "")
+                sid = s.get("id", name)
+                is_virt = any(k in name.lower() for k in ("airspeaker", "phonespeaker", "null", "virtual", "cable"))
+                is_as = (sid == AIRSPEAKER_LINUX_SINK_NAME) or is_airspeaker_virtual_name(name)
+                results.append({
+                    "index": f"pulse:{sid}",
+                    "name": f"[PipeWire/Pulse] {name}",
+                    "is_virtual": is_virt,
+                    "is_airspeaker_virtual": is_as,
+                    "is_default": bool(s.get("is_default")),
+                    "is_output": True,
+                    "is_input": False,
+                    "endpoint_id": sid,
+                })
+                seen_names.add(name.lower())
         except Exception:
             pass
         if results:
             return results
+
+    if _IS_MAC:
+        try:
+            from win_volume import list_macos_output_devices
+            mac_devs = list_macos_output_devices()
+            for d in mac_devs:
+                name = d.get("name", "")
+                uid = d.get("uid", "")
+                name_lower = name.lower()
+                is_virt = any(kw in name_lower for kw in _VIRTUAL_KEYWORDS)
+                is_as = is_airspeaker_virtual_name(name)
+                results.append({
+                    "index": d["id"],
+                    "name": name,
+                    "is_virtual": is_virt,
+                    "is_airspeaker_virtual": is_as,
+                    "is_default": bool(d.get("is_default")),
+                    "is_output": True,
+                    "is_input": False,
+                    "endpoint_id": uid,
+                })
+                seen_names.add(name_lower)
+            if results:
+                return results
+        except Exception:
+            pass
 
     win_endpoints: List[Dict[str, Any]] = []
     if _IS_WIN:
@@ -512,7 +543,7 @@ def _discover_vbcable_download_urls() -> List[str]:
         req = urllib.request.Request(
             VBCABLE_PAGE_URL,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.2.2",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.3.0",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
         )
@@ -546,7 +577,7 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.2.2",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.3.0",
                     "Referer": VBCABLE_PAGE_URL,
                 },
             )
@@ -742,25 +773,42 @@ def remove_airspeaker_virtual_device(cfg: Optional[Dict[str, Any]] = None) -> Tu
         if not shutil.which("pactl"):
             return False, "pactl not found."
         try:
-            mod_file = _linux_module_file()
-            if mod_file.exists():
-                mod_id = mod_file.read_text(encoding="utf-8").strip()
-                if mod_id.isdigit():
-                    subprocess.run(["pactl", "unload-module", mod_id], check=False, timeout=3, env=clean_subprocess_env())
-                mod_file.unlink()
-            else:
-                res = subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True, timeout=3, env=clean_subprocess_env())
+            unloaded_any = False
+            res = subprocess.run(
+                ["pactl", "list", "short", "modules"],
+                capture_output=True, text=True, timeout=3, env=clean_subprocess_env()
+            )
+            if res.returncode == 0:
                 for line in res.stdout.splitlines():
                     if AIRSPEAKER_LINUX_SINK_NAME in line:
                         mid = line.split("\t")[0].strip()
                         if mid.isdigit():
                             subprocess.run(["pactl", "unload-module", mid], check=False, timeout=3, env=clean_subprocess_env())
-            return True, f"Removed '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}'."
+                            unloaded_any = True
+            mod_file = _linux_module_file()
+            if mod_file.exists():
+                mod_id = mod_file.read_text(encoding="utf-8").strip()
+                if not unloaded_any and mod_id.isdigit():
+                    subprocess.run(["pactl", "unload-module", mod_id], check=False, timeout=3, env=clean_subprocess_env())
+                mod_file.unlink(missing_ok=True)
+            return True, f"Removed '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' and restored Linux speakers."
         except Exception as exc:
             return False, f"Failed to remove Linux virtual sink: {exc}"
 
     if _IS_MAC:
-        return True, "On macOS, uninstall BlackHole 2ch via 'brew uninstall blackhole-2ch' or Audio MIDI Setup."
+        brew_bin = _find_brew()
+        if brew_bin:
+            try:
+                res = subprocess.run([brew_bin, "uninstall", "--cask", "blackhole-2ch"], capture_output=True, text=True, timeout=120)
+                if res.returncode == 0:
+                    return True, "Uninstalled BlackHole 2ch via Homebrew and restored Mac speakers."
+            except Exception:
+                pass
+        try:
+            subprocess.Popen(["open", "/Library/Audio/Plug-Ins/HAL"])
+        except Exception:
+            pass
+        return True, "Opened /Library/Audio/Plug-Ins/HAL in Finder.\nDelete BlackHole2ch.driver (or run 'brew uninstall --cask blackhole-2ch') and restart CoreAudio."
 
     target_dir = _virtual_driver_dir()
     installer_exe = _pick_vbcable_installer(target_dir)
@@ -793,7 +841,7 @@ def download_and_install_vbcable(target_dir: Optional[Path] = None) -> Tuple[boo
 
 
 class VirtualOutputRouter:
-    """Safely switches OS default playback to AirSpeaker Virtual Speaker and restores physical speakers."""
+    """Safely switches OS default playback to the virtual speaker and restores physical speakers on Windows, macOS, and Linux."""
 
     @staticmethod
     def find_virtual_endpoint_id() -> Optional[str]:
@@ -801,6 +849,12 @@ class VirtualOutputRouter:
             for d in detect_virtual_devices():
                 if d.get("is_airspeaker_virtual"):
                     return d.get("endpoint_id") or AIRSPEAKER_LINUX_SINK_NAME
+            return None
+        if _IS_MAC:
+            from win_volume import list_macos_output_devices
+            for dev in list_macos_output_devices():
+                if is_airspeaker_virtual_name(dev.get("name", "")):
+                    return dev.get("uid")
             return None
         if _IS_WIN:
             from win_volume import list_windows_render_endpoints
@@ -823,6 +877,20 @@ class VirtualOutputRouter:
             cfg["virtual_output_active"] = True
             save_config(cfg)
             return set_linux_default_sink(virt_id)
+
+        if _IS_MAC:
+            from win_volume import get_macos_default_output_uid, list_macos_output_devices, set_macos_default_output_device
+            cur_uid = get_macos_default_output_uid() or ""
+            cur_name = ""
+            for dev in list_macos_output_devices():
+                if dev.get("uid") == cur_uid:
+                    cur_name = dev.get("name", "")
+                    break
+            if cur_uid and not is_airspeaker_virtual_name(cur_name):
+                cfg["previous_default_output_id"] = cur_uid
+            cfg["virtual_output_active"] = True
+            save_config(cfg)
+            return set_macos_default_output_device(virt_id)
 
         if _IS_WIN:
             from win_volume import get_default_output_device_id, list_windows_render_endpoints, set_default_output_device
@@ -855,6 +923,17 @@ class VirtualOutputRouter:
                         ep = d.get("endpoint_id") or ""
                         if ep:
                             restored = set_linux_default_sink(ep)
+                            break
+        elif _IS_MAC:
+            from win_volume import list_macos_output_devices, set_macos_default_output_device
+            mac_devs = list_macos_output_devices()
+            if prev_id and any(d.get("uid") == prev_id for d in mac_devs):
+                restored = set_macos_default_output_device(prev_id)
+            if not restored:
+                for d in mac_devs:
+                    if not is_airspeaker_virtual_name(d.get("name", "")) and not any(k in (d.get("name") or "").lower() for k in _VIRTUAL_KEYWORDS):
+                        restored = set_macos_default_output_device(d["uid"])
+                        if restored:
                             break
         elif _IS_WIN:
             from win_volume import list_windows_render_endpoints, set_default_output_device

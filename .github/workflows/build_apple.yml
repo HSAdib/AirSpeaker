@@ -68,7 +68,7 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
-          APP_VER="1.2.2"
+          APP_VER="1.3.0"
           if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             APP_VER="${GITHUB_REF_NAME#v}"
           fi
@@ -290,7 +290,7 @@ jobs:
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
           if [ -z "$SHORT_SHA" ]; then SHORT_SHA="dev"; fi
-          APP_VER="1.2.2"
+          APP_VER="1.3.0"
           if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             APP_VER="${GITHUB_REF_NAME#v}"
           fi
@@ -469,7 +469,7 @@ jobs:
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
           if [ -z "$TAG_NAME" ] || [[ ! "$TAG_NAME" =~ ^v ]]; then
-            TAG_NAME="v1.2.2"
+            TAG_NAME="v1.3.0"
           fi
           APP_VER="${TAG_NAME#v}"
           SHORT_SHA="${GITHUB_SHA::7}"
@@ -487,7 +487,7 @@ jobs:
           - **Real-Time Live Delay Graphs:** Real-time buffer latency and jitter visualization active across all PLAY, SERVE, and PARTY (Host & Join) tabs on PC, Android, and iOS.
           - **Unified Monospace UI:** Exact identical tabs across all platforms:
             - **Phone (Android & iOS — Exactly 4 Tabs):** \`[ PLAY ]\` *(Default on startup)* | \`[ SERVE ]\` | \`[ PARTY ]\` | \`[ SETTINGS ]\`
-            - **PC (Windows, macOS, Linux — Exactly 5 Tabs):** \`[ PLAY ]\` | \`[ SERVE ]\` *(Default on startup)* | \`[ PARTY ]\` | \`[ SETTINGS ]\` | \`[ VIRTUAL DEVICE ]\`
+            - **All 5 OSes (Windows, macOS, Linux, Android, iOS — 4 Unified Tabs):** \`[ PLAY ]\` | \`[ SERVE ]\` | \`[ PARTY ]\` | \`[ SETTINGS ]\`
           - **Multi-Device Party Mode:** Synchronized multi-device broadcasting and daisy-chain personal hotspot extension.
           - **In-App Settings Updater (All 5 OSes):** Check for updates, download at full speed with live speed/progress directly into \`Downloads/AirSpeaker\`, and tap **Install Now** or **See in Files**.
 
@@ -548,7 +548,7 @@ jobs:
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
           if [ -z "$TAG_NAME" ] || [[ ! "$TAG_NAME" =~ ^v ]]; then
-            TAG_NAME="v1.2.2"
+            TAG_NAME="v1.3.0"
           fi
           APP_VER="${TAG_NAME#v}"
 

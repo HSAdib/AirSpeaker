@@ -577,6 +577,15 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     @Published public var activeCodecName: String = "PCM16"
     @Published public var opusBitrateKbps: String = "192"
     @Published public var outputEngineMode: String = "AUDIOTRACK_STANDARD"
+    @Published public var activeAudioRouteName: String = "System Output"
+    @Published public var keepScreenAwake: Bool = (UserDefaults.standard.object(forKey: "keep_screen_awake") as? Bool) ?? true {
+        didSet {
+            UserDefaults.standard.set(keepScreenAwake, forKey: "keep_screen_awake")
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = self.keepScreenAwake
+            }
+        }
+    }
     @Published public var enableAudioEffects: Bool = false
     @Published public var exclusiveAudioMode: String = "MIX_WITH_OTHERS"
     @Published public var stopOnHeadsetDisconnect: Bool = false
@@ -934,6 +943,20 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         }
     }
 
+    private func preferredIOBufferDuration(btActive: Bool) -> TimeInterval {
+        if outputEngineMode == "AUDIOTRACK_STANDARD" {
+            return btActive ? 0.040 : 0.020
+        }
+        return btActive ? 0.020 : 0.005
+    }
+
+    private func updateActiveRouteName() {
+        let portName = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "System Output"
+        DispatchQueue.main.async {
+            self.activeAudioRouteName = portName
+        }
+    }
+
     private func setupAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
@@ -956,8 +979,9 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 try session.setCategory(.playback, mode: .default, options: options)
             }
             try session.setPreferredSampleRate(48000)
-            try session.setPreferredIOBufferDuration(btActive ? 0.020 : 0.005)
+            try session.setPreferredIOBufferDuration(preferredIOBufferDuration(btActive: btActive))
             try session.setActive(true)
+            updateActiveRouteName()
         } catch {
             print("AudioSession setup error: \(error)")
         }
@@ -1022,8 +1046,9 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             }
         }
 
+        updateActiveRouteName()
         if isAudioPlaying && (reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || prevBt != btActive) {
-            try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(btActive ? 0.020 : 0.005)
+            try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(preferredIOBufferDuration(btActive: btActive))
             rxEQDSP.reset()
             audioControlQueue.async { [weak self] in
                 guard let self = self else { return }
@@ -2862,7 +2887,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6.0
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.2"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.0"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
         request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")

@@ -1440,9 +1440,10 @@ class AirSpeakerApp:
         )
         self.virt_status_label.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=(4, 2))
 
+        virt_target_name = "BlackHole 2ch" if _IS_MAC else AIRSPEAKER_VIRTUAL_SPEAKER_NAME
         tk.Checkbutton(
             af,
-            text="🔇 Mute PC speakers while serving (Route to AirSpeaker Virtual Speaker)",
+            text=f"🔇 Mute {_HOST_LABEL} speakers while serving (Route to {virt_target_name})",
             variable=self.use_virtual_speaker_var,
             command=self._on_use_virtual_speaker_toggled,
             bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
@@ -1451,11 +1452,18 @@ class AirSpeakerApp:
 
         vs_btns = tk.Frame(af, bg=BG)
         vs_btns.grid(row=4, column=0, columnspan=3, sticky="ew", padx=4, pady=(2, 2))
-        install_lbl = "📥 Install BlackHole" if _IS_MAC else "🔧 Setup / Repair Virtual Speaker"
+        install_lbl = "📥 Install BlackHole" if _IS_MAC else ("🔧 Setup Virtual Sink" if _IS_LINUX else "🔧 Setup / Repair Virtual Speaker")
         ttk.Button(vs_btns, text=install_lbl, command=self._install_driver).pack(side="left", padx=(0, 6))
         ttk.Button(vs_btns, text="✕ Remove", command=self._remove_virtual_device).pack(side="left", padx=(0, 6))
         ttk.Button(vs_btns, text="🔈 Restore Speakers", command=self._restore_pc_speakers).pack(side="left", padx=(0, 6))
-        ttk.Button(vs_btns, text="🔊 Sound Settings", command=open_windows_sound_settings).pack(side="right")
+        if _IS_MAC:
+            ttk.Button(vs_btns, text="🎚 Audio MIDI", command=open_classic_sound_control_panel).pack(side="right", padx=(6, 0))
+            ttk.Button(vs_btns, text="🔊 Sound Settings", command=open_windows_sound_settings).pack(side="right")
+        elif _IS_LINUX:
+            ttk.Button(vs_btns, text="🔊 Sound Mixer", command=open_windows_sound_settings).pack(side="right")
+        else:
+            ttk.Button(vs_btns, text="🎚 App Volume", command=open_app_volume_settings).pack(side="right", padx=(6, 0))
+            ttk.Button(vs_btns, text="🔊 Sound Settings", command=open_windows_sound_settings).pack(side="right")
 
         # 3. UNIVERSAL DEVICE EQUALIZER
         uf = tk.LabelFrame(f, text=" Universal Master Equalizer ", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
@@ -1501,6 +1509,16 @@ class AirSpeakerApp:
             font=FONT_MONO_SM, command=lambda: self._schedule_save_config(150),
         ).pack(anchor="w", padx=4, pady=2)
 
+        vol_lbl = "Sync stream volume with macOS system volume" if _IS_MAC else (
+            "Sync stream volume with PipeWire/PulseAudio volume" if _IS_LINUX else
+            "Sync stream volume with Windows Sound Bar"
+        )
+        tk.Checkbutton(
+            sf, text=vol_lbl, variable=self.sync_os_vol_var,
+            bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
+            font=FONT_MONO_SM, command=lambda: self._schedule_save_config(150),
+        ).pack(anchor="w", padx=4, pady=2)
+
         net_row = tk.Frame(sf, bg=BG)
         net_row.pack(fill="x", padx=4, pady=(4, 2))
         tk.Label(net_row, text="Active IP:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
@@ -1513,6 +1531,7 @@ class AirSpeakerApp:
                     subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"])
                 except Exception:
                     subprocess.Popen(["open", "-a", "System Settings"])
+            ttk.Button(net_row, text="🔥 Firewall (UDP 5004/5005)", command=self._show_firewall_dialog).pack(side="right", padx=(6, 0))
             ttk.Button(net_row, text="🔒 Permissions", command=_open_mac_permissions).pack(side="right")
         else:
             ttk.Button(net_row, text="🔥 Firewall (UDP 5004/5005)", command=self._show_firewall_dialog).pack(side="right")
@@ -1525,21 +1544,32 @@ class AirSpeakerApp:
             d.get("is_default") and ("16ch" in (d.get("name") or "").lower() or "cable in 16" in (d.get("name") or "").lower())
             for d in devs
         )
+        hint_16ch = (
+            '⚠ Switch macOS output from "BlackHole 16ch" to "BlackHole 2ch"'
+            if _IS_MAC else
+            '⚠ Switch Windows output from "CABLE In 16ch" to "CABLE Input"'
+        )
+        ready_name = "BlackHole 2ch" if _IS_MAC else AIRSPEAKER_VIRTUAL_SPEAKER_NAME
+        missing_msg = (
+            "⚠ BlackHole 2ch not installed — click Install BlackHole"
+            if _IS_MAC else
+            "⚠ AirSpeaker Virtual Speaker not installed yet"
+        )
 
         if hasattr(self, "virt_status_label"):
             if has_as_virt and default_is_16ch:
-                self.virt_status_label.config(text='⚠ Switch Windows output from "CABLE In 16ch" to "CABLE Input"', fg="#FFB300")
+                self.virt_status_label.config(text=hint_16ch, fg="#FFB300")
             elif has_as_virt:
-                self.virt_status_label.config(text=f"✔ {AIRSPEAKER_VIRTUAL_SPEAKER_NAME}: Active & Ready", fg=ACCENT)
+                self.virt_status_label.config(text=f"✔ {ready_name}: Active & Ready", fg=ACCENT)
             elif virt:
                 names = ", ".join(d["name"] for d in virt[:2])
                 self.virt_status_label.config(text=f"✔ Virtual Audio Active: {names}", fg=ACCENT)
             else:
-                self.virt_status_label.config(text="⚠ AirSpeaker Virtual Speaker not installed yet", fg="#FFB300")
+                self.virt_status_label.config(text=missing_msg, fg="#FFB300")
 
         if hasattr(self, "serve_vs_status_lbl"):
             if has_as_virt and default_is_16ch:
-                self.serve_vs_status_lbl.config(text='⚠ Switch Windows output to "CABLE Input" (not 16ch)', fg="#FFB300")
+                self.serve_vs_status_lbl.config(text=hint_16ch, fg="#FFB300")
                 self.serve_vs_create_btn.pack_forget()
                 self.serve_vs_chk.pack(side="left", padx=4)
             elif has_as_virt:
@@ -1549,7 +1579,7 @@ class AirSpeakerApp:
             else:
                 self.serve_vs_status_lbl.config(text="⚠ Virtual Speaker unavailable", fg="#FFB300")
                 self.serve_vs_chk.pack_forget()
-                self.serve_vs_create_btn.config(text="Setup Virtual Speaker")
+                self.serve_vs_create_btn.config(text="Install BlackHole" if _IS_MAC else "Setup Virtual Speaker")
                 self.serve_vs_create_btn.pack(side="right", padx=6, pady=2)
 
     def _on_use_virtual_speaker_toggled(self) -> None:
@@ -1559,11 +1589,14 @@ class AirSpeakerApp:
         if self._normal_streaming or self._party_streaming:
             if enabled:
                 if VirtualOutputRouter.activate_virtual_output(self.cfg):
-                    self._status_set("Routed PC audio to AirSpeaker Virtual Speaker", ACCENT)
+                    self._status_set(f"Routed {_HOST_LABEL} audio to virtual speaker", ACCENT)
+                else:
+                    self._status_set("Virtual speaker not ready — check Settings", WARN)
             else:
                 VirtualOutputRouter.restore_physical_output(self.cfg)
-                self._status_set("Restored PC physical speakers", ACCENT)
+                self._status_set(f"Restored {_HOST_LABEL} physical speakers", ACCENT)
             self._refresh_audio_devices()
+            self.root.after(200, self._on_capture_source_selected)
 
     def _auto_provision_virtual_speaker_if_needed(self) -> None:
         if has_airspeaker_virtual_speaker():
@@ -4627,10 +4660,8 @@ TABS:
    and Daisy-Chain hotspot extension.
 
 4. [ SETTINGS ]:
-   Two-way synced audio settings, profiles, and available adapter IPs.
-
-5. [ VIRTUAL DEVICE ]:
-   Virtual sink loopback installers and sound mixer shortcuts.
+   Updates & Version, Audio & Virtual Speaker routing, Master 5-Band EQ,
+   system tray/volume sync, and network/firewall controls.
 ============================================================
 """
         guide_text.insert("1.0", help_content)

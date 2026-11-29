@@ -16,7 +16,7 @@ struct AirSpeakerApp: App {
                 .preferredColorScheme(.dark)
                 .onAppear {
                     // Keep screen awake while studio is active
-                    UIApplication.shared.isIdleTimerDisabled = true
+                    UIApplication.shared.isIdleTimerDisabled = AirSpeakerEngine.shared.keepScreenAwake
                 }
         }
     }

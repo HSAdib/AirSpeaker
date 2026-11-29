@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.0] - 2026-11-30
+### Added & Improved
+- **Unified Settings Layout Across All 5 OSes**:
+  - Moved **Updates & Version** to the top of Android Settings (matching Windows, macOS, Linux, and iOS).
+- **Native macOS CoreAudio Virtual Speaker Routing**:
+  - Added pure-`ctypes` `CoreAudio.framework` enumeration and default-output switching (`BlackHole 2ch`) + physical speaker restoration on Intel and Apple Silicon Macs with zero external CLI tools.
+- **Linux PipeWire + PulseAudio Stream Migration & `wpctl` Fallback**:
+  - `set_linux_default_sink()` now migrates active `sink-inputs` immediately via `pactl move-sink-input`, with `wpctl` fallback and reliable `AirSpeaker_Sink` cleanup across reboots.
+- **OS-Tailored Settings**:
+  - **iOS**: Added `AVRoutePickerView` output switcher, `Keep screen awake while open` toggle, real `preferredIOBufferDuration` switching (`AUDIOTRACK_STANDARD` vs `OBOE_LOW_LATENCY`), and `OPEN IOS PERMISSIONS` shortcut.
+  - **macOS**: Added `Audio MIDI`, `Firewall (UDP 5004/5005)`, and OS volume-sync controls.
+  - **Windows / Linux**: Added `App Volume` / `Sound Mixer` shortcuts and OS volume-sync toggle.
+
 ## [1.2.2] - 2026-11-30
 ### Fixed
 - **Virtual Speaker Detection (Windows, Linux & macOS)**:
