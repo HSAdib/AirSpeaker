@@ -1956,56 +1956,6 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <!-- Audio Quality / Codec -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="AUDIO QUALITY (SYNCED WITH PC):"
-                android:textColor="@color/m3_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:fontFamily="sans-serif" />
-
-            <RadioGroup
-                android:id="@+id/rgCodec"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp">
-
-                <RadioButton
-                    android:id="@+id/rbCodecOpus"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Compressed (Opus — Recommended)"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-
-                <RadioButton
-                    android:id="@+id/rbCodecPcm"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Uncompressed (Lossless PCM16 48 kHz)"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-            </RadioGroup>
-
-            <!-- Opus Bitrate Spinner / Chips -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="OPUS BITRATE:"
-                android:textColor="@color/m3_on_surface_variant"
-                android:fontFamily="sans-serif" />
-
-            <Spinner
-                android:id="@+id/spinnerBitrate"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:background="@color/m3_surface_container"
-                android:fontFamily="sans-serif" />
-
             <!-- Output Engine -->
             <TextView
                 android:layout_width="wrap_content"
@@ -2217,7 +2167,7 @@
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AirSpeaker v1.1.1"
+                    android:text="AirSpeaker v1.1.2"
                     android:textColor="@color/m3_primary"
                     android:textSize="12sp"
                     android:textStyle="bold"

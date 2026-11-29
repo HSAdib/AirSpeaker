@@ -214,6 +214,15 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 echo "=========================================================="
+# 8. Auto-provision PipeWire/PulseAudio AirSpeaker Virtual Speaker
+if command -v pactl >/dev/null 2>&1; then
+    if ! pactl list short modules 2>/dev/null | grep -q "sink_name=AirSpeaker_Sink"; then
+        pactl load-module module-null-sink \
+            sink_name=AirSpeaker_Sink \
+            sink_properties='device.description="AirSpeaker Virtual Speaker"' >/dev/null 2>&1 || true
+    fi
+fi
+
 echo " SUCCESS! AirSpeaker is permanently installed on your system!"
 echo " Location:      $INSTALL_BASE"
 echo " CLI Command:   airspeaker"

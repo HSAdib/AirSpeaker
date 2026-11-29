@@ -4,6 +4,7 @@ OS sound settings launchers, fast registry friendly-name tool, and
 VB-CABLE / PipeWire virtual driver installer for AirSpeaker.
 """
 
+import ctypes
 import logging
 import os
 import platform
@@ -63,6 +64,42 @@ def is_airspeaker_virtual_name(name: str) -> bool:
         AIRSPEAKER_VIRTUAL_SPEAKER_NAME.lower() in low
         or AIRSPEAKER_LINUX_SINK_NAME.lower() in low
         or "airspeaker virtual" in low
+    )
+
+
+def is_process_elevated() -> bool:
+    """Return True if running with Administrator privileges on Windows."""
+    if not _IS_WIN:
+        return os.geteuid() == 0 if hasattr(os, "geteuid") else False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def has_airspeaker_virtual_speaker() -> bool:
+    """Return True if AirSpeaker Virtual Speaker is already registered."""
+    return any(d.get("is_airspeaker_virtual") for d in detect_virtual_devices())
+
+
+def _run_elevated_ps1(script_path: Path, timeout: int = 180) -> subprocess.CompletedProcess:
+    """Run PowerShell script directly if already elevated, otherwise elevate once via RunAs."""
+    import base64
+    if is_process_elevated():
+        return subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(script_path)],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    inner_cmd = f"& '{script_path}'"
+    inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
+    outer_cmd = (
+        "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait "
+        f"-ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
+    )
+    outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
+    return subprocess.run(
+        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", outer_b64],
+        capture_output=True, text=True, timeout=timeout,
     )
 
 
@@ -463,7 +500,7 @@ def _discover_vbcable_download_urls() -> List[str]:
         req = urllib.request.Request(
             VBCABLE_PAGE_URL,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.1",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.2",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
         )
@@ -497,7 +534,7 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.1",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.1.2",
                     "Referer": VBCABLE_PAGE_URL,
                 },
             )
@@ -541,12 +578,15 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
     )
 
 
-def create_airspeaker_virtual_device(target_dir: Optional[Path] = None) -> Tuple[bool, str, bool]:
+def create_airspeaker_virtual_device(target_dir: Optional[Path] = None, force: bool = False) -> Tuple[bool, str, bool]:
     """
     Provision and brand 'AirSpeaker Virtual Speaker' with a single UAC prompt on Windows,
     pactl module-null-sink on Linux, or BlackHole 2ch on macOS.
     Returns (ok, message, reboot_required).
     """
+    if not force and has_airspeaker_virtual_speaker():
+        return True, f"'{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' is already installed and ready!", False
+
     if _IS_MAC:
         ok, msg = setup_macos_virtual_audio()
         return ok, msg, False
@@ -654,20 +694,12 @@ foreach ($er in @("HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\SWD\\MMDEVAPI", "HKLM
 # 4. Restart Audiosrv cleanly
 Restart-Service -Name "Audiosrv" -Force
 '''
-        import base64
         app_dir = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker"
         app_dir.mkdir(parents=True, exist_ok=True)
         script_path = app_dir / "airspeaker_provision_driver.ps1"
         script_path.write_text(ps_content, encoding="utf-8")
 
-        inner_cmd = f"& '{script_path}'"
-        inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
-        outer_cmd = f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
-        outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
-        ret = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", outer_b64],
-            capture_output=True, text=True, timeout=180,
-        )
+        ret = _run_elevated_ps1(script_path, timeout=180)
         if ret.returncode != 0:
             return False, "Administrator prompt was cancelled or installation failed.", False
 
@@ -736,14 +768,7 @@ Restart-Service -Name "Audiosrv" -Force
         script_path = app_dir / "airspeaker_remove_driver.ps1"
         script_path.write_text(ps_content, encoding="utf-8")
 
-        inner_cmd = f"& '{script_path}'"
-        inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
-        outer_cmd = f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
-        outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
-        ret = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", outer_b64],
-            capture_output=True, text=True, timeout=120,
-        )
+        ret = _run_elevated_ps1(script_path, timeout=120)
         if ret.returncode == 0:
             return True, f"Uninstalled '{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' and restored PC speakers."
         return False, "Administrator prompt was cancelled or uninstall failed."

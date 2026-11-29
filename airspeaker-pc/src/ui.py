@@ -56,6 +56,7 @@ from virtual_device import (
     VirtualOutputRouter,
     create_airspeaker_virtual_device,
     detect_virtual_devices,
+    has_airspeaker_virtual_speaker,
     open_windows_sound_settings,
     open_app_volume_settings,
     open_classic_sound_control_panel,
@@ -626,22 +627,20 @@ class AirSpeakerApp:
         self.tab_serve = tk.Frame(self.notebook, bg=BG)
         self.tab_party = tk.Frame(self.notebook, bg=BG)
         self.tab_settings = tk.Frame(self.notebook, bg=BG)
-        self.tab_virtual = tk.Frame(self.notebook, bg=BG)
 
         self.notebook.add(self.tab_play, text="  PLAY  ")
         self.notebook.add(self.tab_serve, text="  SERVE  ")
         self.notebook.add(self.tab_party, text="  PARTY  ")
         self.notebook.add(self.tab_settings, text="  SETTINGS  ")
-        self.notebook.add(self.tab_virtual, text="  VIRTUAL DEVICE  ")
 
         self._build_tab_play()
         self._build_tab_serve()
         self._build_tab_party()
         self._build_tab_settings()
-        self._build_tab_virtual()
 
         # SERVE is selected by default on PC startup
         self.notebook.select(self.tab_serve)
+        self.root.after(400, self._auto_provision_virtual_speaker_if_needed)
         self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab_changed)
 
     # ------------------------------------------------------------------
@@ -1363,33 +1362,106 @@ class AirSpeakerApp:
         f = self.tab_settings
         pad = {"padx": 8, "pady": 4}
 
-        # Codec & Quality Frame
-        qf = tk.LabelFrame(f, text=" Two-Way Synced Audio Settings ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
-        qf.pack(fill="x", **pad)
+        # 1. APPLICATION VERSION & UPDATES (TOP)
+        up_f = tk.LabelFrame(f, text=" Updates & Version ", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        up_f.pack(fill="x", **pad)
 
-        tk.Label(qf, text="Default Codec:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=0, column=0, sticky="e", padx=4, pady=3)
-        codec_box = tk.Frame(qf, bg=BG)
-        codec_box.grid(row=0, column=1, sticky="w", padx=4, pady=3)
-        tk.Radiobutton(codec_box, text="Lossless PCM16 [Default]", variable=self.codec_var, value=CODEC_PCM16,
-                       bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM, command=self._on_codec_changed).pack(side="left")
-        tk.Radiobutton(codec_box, text="Compressed (Opus)", variable=self.codec_var, value=CODEC_OPUS,
-                       bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM, command=self._on_codec_changed).pack(side="left", padx=8)
+        ver_row = tk.Frame(up_f, bg=BG)
+        ver_row.pack(fill="x", padx=4, pady=2)
+        build_str = f" (Build: {BUILD_SHA})" if BUILD_SHA != "dev" else ""
+        tk.Label(
+            ver_row, text=f"AirSpeaker v{APP_VERSION}{build_str}",
+            bg=BG, fg=ACCENT, font=FONT_MONO_BOLD
+        ).pack(side="left", padx=2)
 
-        tk.Label(qf, text="Opus Bitrate:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=1, column=0, sticky="e", padx=4, pady=3)
-        self.bitrate_combo_tab2 = ttk.Combobox(qf, textvariable=self.bitrate_var, values=OPUS_BITRATES, width=8, state="readonly", font=FONT_MONO_SM)
-        self.bitrate_combo_tab2.grid(row=1, column=1, sticky="w", padx=4, pady=3)
-        self.bitrate_combo_tab2.bind("<<ComboboxSelected>>", lambda e: self._on_bitrate_changed())
+        self.btn_check_updates = StudioButton(
+            ver_row, text="🔄 Check for Updates", bg="#15222E", fg=PRIMARY,
+            font=FONT_MONO_BOLD, padx=8, pady=2, command=self._on_check_updates_manual
+        )
+        self.btn_check_updates.pack(side="right", padx=2)
 
-        tk.Label(qf, text="Frame Size:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=2, column=0, sticky="e", padx=4, pady=3)
-        self.frame_combo_tab2 = ttk.Combobox(qf, textvariable=self.frame_ms_var, values=FRAME_SIZES_MS, width=8, state="readonly", font=FONT_MONO_SM)
-        self.frame_combo_tab2.grid(row=2, column=1, sticky="w", padx=4, pady=3)
+        self.update_status_label = tk.Label(
+            up_f, text="Download location: Downloads/AirSpeaker",
+            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w"
+        )
+        self.update_status_label.pack(fill="x", padx=4, pady=(1, 2))
+
+        self.btn_download_update_settings = StudioButton(
+            up_f, text="⬇ Download Update", bg=ACCENT_BG, fg=ACCENT,
+            font=FONT_MONO_BOLD, padx=8, pady=4, command=self._on_click_update_now
+        )
+
+        self.update_progress_frame = tk.Frame(up_f, bg=BG)
+        self.update_progress_bar = ttk.Progressbar(self.update_progress_frame, mode="determinate")
+        self.update_progress_bar.pack(fill="x", padx=4, pady=2)
+
+        prog_detail_row = tk.Frame(self.update_progress_frame, bg=BG)
+        prog_detail_row.pack(fill="x", padx=4, pady=2)
+        self.update_progress_label = tk.Label(prog_detail_row, text="", bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w")
+        self.update_progress_label.pack(side="left", fill="x", expand=True)
+        self.btn_cancel_update = StudioButton(
+            prog_detail_row, text="Cancel", bg=ERROR_BG, fg=ERROR_COLOR,
+            font=FONT_MONO_SM, padx=6, pady=1, command=self._on_cancel_update_download, state="disabled"
+        )
+        self.btn_cancel_update.pack(side="right", padx=2)
+
+        self.update_done_actions_frame = tk.Frame(up_f, bg=BG)
+        self.btn_install_update_now = StudioButton(
+            self.update_done_actions_frame, text="⚡ Install Now", bg=ACCENT_BG, fg=ACCENT,
+            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_click_install_downloaded_update
+        )
+        self.btn_install_update_now.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.btn_see_in_files = StudioButton(
+            self.update_done_actions_frame, text="📂 See in Files", bg="#15222E", fg=PRIMARY,
+            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_click_see_in_files
+        )
+        self.btn_see_in_files.pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        # 2. AUDIO ENGINE & VIRTUAL SPEAKER
+        af = tk.LabelFrame(f, text=" Audio & Virtual Speaker ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        af.pack(fill="x", **pad)
+        af.columnconfigure(1, weight=1)
+
+        tk.Label(af, text=f"{_HOST_LABEL} Capture:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=0, column=0, sticky="e", padx=4, pady=3)
+        self.audio_dev_combo = ttk.Combobox(af, state="readonly", font=FONT_MONO_SM)
+        self.audio_dev_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=3)
+        self.audio_dev_combo.bind("<<ComboboxSelected>>", self._on_capture_source_selected)
+        ttk.Button(af, text="↻", width=3, command=self._refresh_all_devices).grid(row=0, column=2, padx=(2, 4), pady=3)
+
+        tk.Label(af, text="Opus Frame:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=1, column=0, sticky="e", padx=4, pady=3)
+        frame_row = tk.Frame(af, bg=BG)
+        frame_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=4, pady=3)
+        self.frame_combo_tab2 = ttk.Combobox(frame_row, textvariable=self.frame_ms_var, values=FRAME_SIZES_MS, width=6, state="readonly", font=FONT_MONO_SM)
+        self.frame_combo_tab2.pack(side="left")
         self.frame_combo_tab2.bind("<<ComboboxSelected>>", lambda e: self._on_frame_ms_changed())
+        tk.Label(frame_row, text=" ms", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(2, 10))
+        ttk.Button(frame_row, text="📤 Sync Config to Remote", command=self._on_local_setting_changed).pack(side="right")
 
-        # Expected delay label
-        tk.Label(qf, textvariable=self.expected_delay_var, bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").grid(row=3, column=0, columnspan=2, sticky="w", padx=4, pady=2)
+        self.virt_status_label = tk.Label(
+            af, text="Checking AirSpeaker Virtual Speaker...",
+            bg=PANEL_BG, fg=ACCENT, font=FONT_MONO_SM, anchor="w", padx=6, pady=4
+        )
+        self.virt_status_label.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=(4, 2))
 
-        # Universal Device Equalizer Frame
-        uf = tk.LabelFrame(f, text=" Universal Device Equalizer (Master TX / RX Curve) ", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        tk.Checkbutton(
+            af,
+            text="🔇 Mute PC speakers while serving (Route to AirSpeaker Virtual Speaker)",
+            variable=self.use_virtual_speaker_var,
+            command=self._on_use_virtual_speaker_toggled,
+            bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
+            font=FONT_MONO_SM, anchor="w",
+        ).grid(row=3, column=0, columnspan=3, sticky="w", padx=4, pady=2)
+
+        vs_btns = tk.Frame(af, bg=BG)
+        vs_btns.grid(row=4, column=0, columnspan=3, sticky="ew", padx=4, pady=(2, 2))
+        install_lbl = "📥 Install BlackHole" if _IS_MAC else "🔧 Setup / Repair Virtual Speaker"
+        ttk.Button(vs_btns, text=install_lbl, command=self._install_driver).pack(side="left", padx=(0, 6))
+        ttk.Button(vs_btns, text="✕ Remove", command=self._remove_virtual_device).pack(side="left", padx=(0, 6))
+        ttk.Button(vs_btns, text="🔈 Restore Speakers", command=self._restore_pc_speakers).pack(side="left", padx=(0, 6))
+        ttk.Button(vs_btns, text="🔊 Sound Settings", command=open_windows_sound_settings).pack(side="right")
+
+        # 3. UNIVERSAL DEVICE EQUALIZER
+        uf = tk.LabelFrame(f, text=" Universal Master Equalizer ", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
         uf.pack(fill="x", **pad)
         u_ctx = self._eq_manager.get_context("universal")
         self.univ_eq_tx_var = tk.BooleanVar(value=bool(u_ctx.get("apply_tx", False)))
@@ -1409,229 +1481,68 @@ class AirSpeakerApp:
         u_left = tk.Frame(u_row, bg=BG)
         u_left.pack(side="left", fill="x", expand=True)
         tk.Checkbutton(
-            u_left, text="Apply Universal EQ to Hosting & Serving (SERVE + PARTY HOST)",
+            u_left, text="Apply to Hosting & Serving (SERVE + PARTY HOST)",
             variable=self.univ_eq_tx_var, bg=BG, fg=FG, selectcolor=INPUT_BG,
             font=FONT_MONO_SM, command=_on_univ_scope_toggled
         ).pack(anchor="w")
         tk.Checkbutton(
-            u_left, text="Apply Universal EQ to Playing & Joining (PLAY + PARTY JOIN)",
+            u_left, text="Apply to Playing & Joining (PLAY + PARTY JOIN)",
             variable=self.univ_eq_rx_var, bg=BG, fg=FG, selectcolor=INPUT_BG,
             font=FONT_MONO_SM, command=_on_univ_scope_toggled
         ).pack(anchor="w")
         self._build_eq_corner_button(u_row, "universal", "Universal 5-Band Equalizer").pack(side="right", anchor="ne", padx=(8, 0))
 
-        # Available Network Adapters Listbox
-        af = tk.LabelFrame(f, text=" Available Network Adapter IPs ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
-        af.pack(fill="both", expand=True, **pad)
-
-        self.adapter_listbox = tk.Listbox(af, bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_SM, height=6, bd=1, relief="solid")
-        self.adapter_listbox.pack(fill="both", expand=True, padx=4, pady=2)
-
-        # Sync Actions Row
-        sync_row = tk.Frame(f, bg=BG)
-        sync_row.pack(fill="x", padx=8, pady=4)
-        ttk.Button(sync_row, text="↻ Refresh Network Adapters", command=self._refresh_adapters).pack(side="left", padx=(0, 6))
-        ttk.Button(sync_row, text="📤 Sync Config to Remote", command=self._on_local_setting_changed).pack(side="left")
-
-        # Application Version & Updates Frame
-        up_f = tk.LabelFrame(f, text=" Application Version & Updates ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
-        up_f.pack(fill="x", **pad)
-
-        ver_row = tk.Frame(up_f, bg=BG)
-        ver_row.pack(fill="x", padx=4, pady=2)
-        build_str = f" (Build: {BUILD_SHA})" if BUILD_SHA != "dev" else ""
-        tk.Label(
-            ver_row, text=f"Version: v{APP_VERSION}{build_str}",
-            bg=BG, fg=ACCENT, font=FONT_MONO_BOLD
-        ).pack(side="left", padx=4)
-
-        self.btn_check_updates = StudioButton(
-            ver_row, text="🔄 Check for Updates", bg="#15222E", fg=PRIMARY,
-            font=FONT_MONO_BOLD, padx=8, pady=2, command=self._on_check_updates_manual
-        )
-        self.btn_check_updates.pack(side="right", padx=4)
-
-        self.update_status_label = tk.Label(up_f, text="Download location: Downloads/AirSpeaker", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w")
-        self.update_status_label.pack(fill="x", padx=4, pady=(1, 2))
-
-        self.btn_download_update_settings = StudioButton(
-            up_f, text="⬇ Download Update", bg=ACCENT_BG, fg=ACCENT,
-            font=FONT_MONO_BOLD, padx=8, pady=4, command=self._on_click_update_now
-        )
-
-        # Progress frame for active update downloads
-        self.update_progress_frame = tk.Frame(up_f, bg=BG)
-        self.update_progress_bar = ttk.Progressbar(self.update_progress_frame, mode="determinate")
-        self.update_progress_bar.pack(fill="x", padx=4, pady=2)
-
-        prog_detail_row = tk.Frame(self.update_progress_frame, bg=BG)
-        prog_detail_row.pack(fill="x", padx=4, pady=2)
-
-        self.update_progress_label = tk.Label(prog_detail_row, text="", bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w")
-        self.update_progress_label.pack(side="left", fill="x", expand=True)
-
-        self.btn_cancel_update = StudioButton(
-            prog_detail_row, text="Cancel", bg=ERROR_BG, fg=ERROR_COLOR,
-            font=FONT_MONO_SM, padx=6, pady=1, command=self._on_cancel_update_download, state="disabled"
-        )
-        self.btn_cancel_update.pack(side="right", padx=2)
-
-        # Post-download completion actions: Install Now + See in Files
-        self.update_done_actions_frame = tk.Frame(up_f, bg=BG)
-        self.btn_install_update_now = StudioButton(
-            self.update_done_actions_frame, text="⚡ Install Now", bg=ACCENT_BG, fg=ACCENT,
-            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_click_install_downloaded_update
-        )
-        self.btn_install_update_now.pack(side="left", fill="x", expand=True, padx=(0, 4))
-
-        self.btn_see_in_files = StudioButton(
-            self.update_done_actions_frame, text="📂 See in Files", bg="#15222E", fg=PRIMARY,
-            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_click_see_in_files
-        )
-        self.btn_see_in_files.pack(side="left", fill="x", expand=True, padx=(4, 0))
-
-    # ------------------------------------------------------------------
-    # TAB 3: Windows Virtual Device & Tools
-    # ------------------------------------------------------------------
-
-    def _build_tab_virtual(self) -> None:
-        f = self.tab_virtual
-        pad = {"padx": 8, "pady": 4}
-        is_linux = sys.platform.startswith("linux")
-        is_mac = (sys.platform == "darwin")
-
-        if is_mac:
-            vf_title = " macOS CoreAudio & BlackHole Virtual Audio "
-        elif is_linux:
-            vf_title = " Linux PipeWire / PulseAudio Virtual Devices "
-        else:
-            vf_title = " Windows Virtual Audio Cable & Sound Settings "
-
-        vf = tk.LabelFrame(f, text=vf_title, bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
-        vf.pack(fill="x", **pad)
-
-        desc_text = (
-            "Use BlackHole 2ch to route isolated Mac or Phone internal audio into Discord, Zoom, FaceTime, or OBS,\n"
-            "or capture system audio via Multi-Output Device into AirSpeaker:"
-            if is_mac else (
-                "Create virtual sinks via pactl / PipeWire to stream isolated PC audio to your phone\nor route Phone internal audio into Discord, Zoom, or OBS:"
-                if is_linux else
-                "Use VB-CABLE / Virtual Audio Driver to route isolated PC or Phone internal audio into Discord, Zoom, Teams, or OBS,\nor to stream isolated PC audio without playing through PC speakers:"
-            )
-        )
-        tk.Label(vf, text=desc_text, bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, justify="left", anchor="w").pack(fill="x", padx=6, pady=(2, 4))
-
-        self.virt_status_label = tk.Label(vf, text="Scanning virtual audio devices...", bg=PANEL_BG, fg=ACCENT, font=FONT_MONO_BOLD, anchor="w", padx=6, pady=4)
-        self.virt_status_label.pack(fill="x", padx=6, pady=2)
-
-        btn_row1 = tk.Frame(vf, bg=BG)
-        btn_row1.pack(fill="x", padx=6, pady=4)
-        install_lbl = "📥 Install BlackHole 2ch (CoreAudio)" if is_mac else ("+ Create AirSpeaker Virtual Speaker (pactl)" if is_linux else "+ Create AirSpeaker Virtual Speaker")
-        ttk.Button(btn_row1, text=install_lbl, command=self._install_driver).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_row1, text="✕ Remove AirSpeaker Virtual Speaker", command=self._remove_virtual_device).pack(side="left", padx=(0, 6))
-        if not is_linux and not is_mac:
-            ttk.Button(btn_row1, text="🏷 Rename", command=self._rename_device).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_row1, text="↻ Rescan Devices", command=self._refresh_all_devices).pack(side="left")
-
-        btn_row_route = tk.Frame(vf, bg=BG)
-        btn_row_route.pack(fill="x", padx=6, pady=(0, 4))
-        ttk.Button(btn_row_route, text="🔊 Switch to AirSpeaker Speaker", command=self._switch_to_virtual_speaker).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_row_route, text="🔈 Restore PC Speakers", command=self._restore_pc_speakers).pack(side="left")
-
-        btn_row2 = tk.Frame(vf, bg=BG)
-        btn_row2.pack(fill="x", padx=6, pady=(0, 4))
-        sound_panel_title = "⚙ Audio MIDI Setup" if is_mac else "⚙ Classic Sound Panel (mmsys.cpl)"
-        ttk.Button(btn_row2, text="🔊 Open Sound Settings", command=open_windows_sound_settings).pack(side="left", padx=(0, 6))
-        if not is_linux and not is_mac:
-            ttk.Button(btn_row2, text="🎚 App Volume & Device Mixer", command=open_app_volume_settings).pack(side="left", padx=(0, 6))
-        if not is_linux:
-            ttk.Button(btn_row2, text=sound_panel_title, command=open_classic_sound_control_panel).pack(side="left")
-
-        # One-Click Quick Routing Card
-        rf = tk.LabelFrame(f, text=" One-Click Virtual Capture Routing ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
-        rf.pack(fill="x", **pad)
-        rf.columnconfigure(1, weight=1)
-
-        tk.Label(rf, text=f"{_HOST_LABEL} Capture Source:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=0, column=0, sticky="e", padx=4, pady=4)
-        self.audio_dev_combo = ttk.Combobox(rf, width=30, state="readonly", font=FONT_MONO_SM)
-        self.audio_dev_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=4)
-        self.audio_dev_combo.bind("<<ComboboxSelected>>", self._on_capture_source_selected)
-        ttk.Button(rf, text="↻ Refresh", command=self._refresh_all_devices).grid(row=0, column=2, padx=4, pady=4)
-
-        quick_row = tk.Frame(rf, bg=BG)
-        quick_row.grid(row=1, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
-        ttk.Button(quick_row, text="🎧 Capture Virtual Speaker / Sink Only", command=self._auto_select_virtual_capture).pack(side="left")
-
-        # Detected Virtual Endpoints Listbox
-        df = tk.LabelFrame(f, text=" Detected Virtual Audio Endpoints ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
-        df.pack(fill="both", expand=True, **pad)
-        self.virt_listbox = tk.Listbox(df, bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_SM, height=4, bd=1, relief="solid")
-        self.virt_listbox.pack(fill="both", expand=True, padx=4, pady=2)
-
-        # Firewall & System Options
-        sf = tk.LabelFrame(f, text=" System & Firewall ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        # 4. SYSTEM, TRAY & NETWORK
+        sf = tk.LabelFrame(f, text=" System & Network ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
         sf.pack(fill="x", **pad)
+
+        self.tray_var = tk.BooleanVar(value=self.cfg.get("minimize_to_tray", True))
+        tray_lbl = "Minimize to Dock on close" if _IS_MAC else "Minimize to system tray on close"
+        tk.Checkbutton(
+            sf, text=tray_lbl, variable=self.tray_var,
+            bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
+            font=FONT_MONO_SM, command=lambda: self._schedule_save_config(150),
+        ).pack(anchor="w", padx=4, pady=2)
+
+        net_row = tk.Frame(sf, bg=BG)
+        net_row.pack(fill="x", padx=4, pady=(4, 2))
+        tk.Label(net_row, text="Active IP:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        tk.Label(net_row, textvariable=self.pc_self_ip_var, bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD).pack(side="left", padx=(6, 12))
+        ttk.Button(net_row, text="↻ Refresh Network", command=self._refresh_adapters).pack(side="left")
 
         if _IS_MAC:
             def _open_mac_permissions():
                 try:
                     subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"])
                 except Exception:
-                    try:
-                        subprocess.Popen(["open", "-a", "System Settings"])
-                    except Exception:
-                        pass
-
-            ttk.Button(sf, text="🔒 Mic & Network Permissions", command=_open_mac_permissions).pack(side="left", padx=6, pady=4)
-            self.tray_var = tk.BooleanVar(value=self.cfg.get("minimize_to_tray", True))
-            tk.Checkbutton(
-                sf, text="Minimize to Dock on close", variable=self.tray_var,
-                bg=BG, fg=FG, selectcolor="#333333", font=FONT_MONO_SM
-            ).pack(side="right", padx=6, pady=4)
+                    subprocess.Popen(["open", "-a", "System Settings"])
+            ttk.Button(net_row, text="🔒 Permissions", command=_open_mac_permissions).pack(side="right")
         else:
-            ttk.Button(sf, text="🔥 Add Firewall Rules (UDP 5004, 5005)", command=self._show_firewall_dialog).pack(side="left", padx=6, pady=4)
-            self.tray_var = tk.BooleanVar(value=self.cfg.get("minimize_to_tray", True))
-            tk.Checkbutton(
-                sf, text="Minimize to system tray on close", variable=self.tray_var,
-                bg=BG, fg=FG, selectcolor="#333333", font=FONT_MONO_SM
-            ).pack(side="right", padx=6, pady=4)
-
-    # ------------------------------------------------------------------
-    # Virtual Device & Device Queries
-    # ------------------------------------------------------------------
+            ttk.Button(net_row, text="🔥 Firewall (UDP 5004/5005)", command=self._show_firewall_dialog).pack(side="right")
 
     def _check_virtual_device_status(self) -> None:
         devs = detect_virtual_devices()
         virt = [d for d in devs if d.get("is_virtual")]
-        if hasattr(self, "virt_listbox"):
-            self.virt_listbox.delete(0, tk.END)
-            if virt:
-                for d in virt:
-                    roles = []
-                    if d.get("is_output"):
-                        roles.append("Playback/Sink")
-                    if d.get("is_input"):
-                        roles.append("Recording/Mic")
-                    role_str = "/".join(roles) or "Audio"
-                    self.virt_listbox.insert(tk.END, f" ✔ {d['name']}  [{role_str}]")
-            else:
-                self.virt_listbox.insert(tk.END, " (No virtual audio driver detected yet — click Install Virtual Audio Driver above)")
-
-        if virt:
-            names = ", ".join(d["name"] for d in virt[:2])
-            self.virt_status_label.config(text=f"✔ VIRTUAL AUDIO ACTIVE ({len(virt)} endpoint(s)): {names}", fg=ACCENT)
-        else:
-            self.virt_status_label.config(text="⚠ NO VIRTUAL AUDIO DRIVER DETECTED", fg="#FFB300")
-
         has_as_virt = any(d.get("is_airspeaker_virtual") for d in devs)
+
+        if hasattr(self, "virt_status_label"):
+            if has_as_virt:
+                self.virt_status_label.config(text=f"✔ {AIRSPEAKER_VIRTUAL_SPEAKER_NAME}: Active & Ready", fg=ACCENT)
+            elif virt:
+                names = ", ".join(d["name"] for d in virt[:2])
+                self.virt_status_label.config(text=f"✔ Virtual Audio Active: {names}", fg=ACCENT)
+            else:
+                self.virt_status_label.config(text="⚠ AirSpeaker Virtual Speaker not installed yet", fg="#FFB300")
+
         if hasattr(self, "serve_vs_status_lbl"):
             if has_as_virt:
-                self.serve_vs_status_lbl.config(text="✔ AirSpeaker Virtual Speaker: Ready", fg=ACCENT)
+                self.serve_vs_status_lbl.config(text="✔ Virtual Speaker Ready", fg=ACCENT)
                 self.serve_vs_create_btn.pack_forget()
                 self.serve_vs_chk.pack(side="left", padx=4)
             else:
-                self.serve_vs_status_lbl.config(text="⚠ No AirSpeaker Output Device", fg="#FFB300")
+                self.serve_vs_status_lbl.config(text="⚠ Virtual Speaker unavailable", fg="#FFB300")
                 self.serve_vs_chk.pack_forget()
+                self.serve_vs_create_btn.config(text="Setup Virtual Speaker")
                 self.serve_vs_create_btn.pack(side="right", padx=6, pady=2)
 
     def _on_use_virtual_speaker_toggled(self) -> None:
@@ -1641,13 +1552,43 @@ class AirSpeakerApp:
         if self._normal_streaming or self._party_streaming:
             if enabled:
                 if VirtualOutputRouter.activate_virtual_output(self.cfg):
-                    self._status_set("Routed PC audio to AirSpeaker Virtual Speaker", GREEN)
+                    self._status_set("Routed PC audio to AirSpeaker Virtual Speaker", ACCENT)
             else:
                 VirtualOutputRouter.restore_physical_output(self.cfg)
-                self._status_set("Restored PC physical speakers", GREEN)
+                self._status_set("Restored PC physical speakers", ACCENT)
             self._refresh_audio_devices()
-        else:
-            self.virt_status_label.config(text="⚠ No Virtual Audio Driver detected. Click [ Install Virtual Audio Driver ] below.", fg=WARN)
+
+    def _auto_provision_virtual_speaker_if_needed(self) -> None:
+        if has_airspeaker_virtual_speaker():
+            if not self.cfg.get("virtual_driver_auto_provisioned"):
+                self.cfg["virtual_driver_auto_provisioned"] = True
+                self._schedule_save_config(100)
+            return
+
+        if _IS_LINUX:
+            self._run_virtual_provision_bg(silent=True)
+            return
+
+        if sys.platform.startswith("win") and not self.cfg.get("virtual_driver_auto_provisioned"):
+            self.cfg["virtual_driver_auto_provisioned"] = True
+            self._schedule_save_config(100)
+            self._run_virtual_provision_bg(silent=True)
+
+    def _run_virtual_provision_bg(self, silent: bool = False) -> None:
+        if hasattr(self, "serve_vs_status_lbl"):
+            self.serve_vs_status_lbl.config(text="⏳ Setting up AirSpeaker Virtual Speaker...", fg=PRIMARY)
+        if hasattr(self, "serve_vs_create_btn"):
+            self.serve_vs_create_btn.pack_forget()
+        if hasattr(self, "virt_status_label"):
+            self.virt_status_label.config(text="⏳ Setting up AirSpeaker Virtual Speaker...", fg=PRIMARY)
+
+        def _worker():
+            ok, msg, reboot_req = create_airspeaker_virtual_device()
+            if reboot_req:
+                msg = f"{msg}\n\nPlease reboot Windows to complete audio endpoint registration."
+            self._ui_queue.put(("driver_done", (ok, msg, silent)))
+
+        threading.Thread(target=_worker, name="AutoVirtProvision", daemon=True).start()
 
 
 

@@ -1290,159 +1290,18 @@ struct SettingsStudioTab: View {
     @State private var showInstallShareSheet: Bool = false
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.2"
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // Audio Quality (Synced with PC)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("AUDIO QUALITY (SYNCED WITH PC):")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-
-                    RadioLine(title: "Compressed (Opus)", isSelected: false) {
-                        engine.sendConfigSync(forcePcm: true)
-                    }
-                    RadioLine(title: "Uncompressed (Lossless PCM16 48 kHz)", isSelected: true) {
-                        engine.sendConfigSync(forcePcm: true)
-                    }
-
-                    Text("OPUS BITRATE: 192 kbps")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Color(white: 0.55))
-                }
-
-                // Audio Output Engine
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("AUDIO OUTPUT ENGINE:")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-
-                    RadioLine(title: "AVAudioEngine Low-Latency", isSelected: engine.outputEngineMode == "OBOE_LOW_LATENCY") {
-                        engine.outputEngineMode = "OBOE_LOW_LATENCY"
-                        engine.sendConfigSync()
-                    }
-                    RadioLine(title: "Standard AudioUnit Output", isSelected: engine.outputEngineMode == "AUDIOTRACK_STANDARD") {
-                        engine.outputEngineMode = "AUDIOTRACK_STANDARD"
-                        engine.sendConfigSync()
-                    }
-                }
-
-                // Audio Effects
-                Toggle(isOn: Binding(
-                    get: { engine.enableAudioEffects },
-                    set: { newVal in
-                        engine.enableAudioEffects = newVal
-                        engine.sendConfigSync()
-                    }
-                )) {
-                    Text("Enable Audio Effects / Equalizer")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.white)
-                }
-                .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-
-                // Universal Device Equalizer (5-Band)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("UNIVERSAL DEVICE EQUALIZER (5-BAND):")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                        Spacer()
-                        StudioEQCornerButton(enabled: engine.universalEQ.enabled) {
-                            showUniversalEQSheet = true
-                        }
-                        .sheet(isPresented: $showUniversalEQSheet) {
-                            StudioEqualizerSheetView(title: "UNIVERSAL EQUALIZER", config: $engine.universalEQ, engine: engine)
-                        }
-                    }
-
-                    Toggle(isOn: $engine.universalApplyTx) {
-                        Text("Apply Universal EQ to Outbound Audio (SERVE / HOST)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(Color(white: 0.8))
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-
-                    Toggle(isOn: $engine.universalApplyRx) {
-                        Text("Apply Universal EQ to Inbound Audio (PLAYER / JOIN)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(Color(white: 0.8))
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-                }
-                .padding(10)
-                .background(M3.surface)
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                // Exclusive Audio
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("EXCLUSIVE AUDIO (AUDIO FOCUS):")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-
-                    RadioLine(title: "Mix With Others", isSelected: engine.exclusiveAudioMode == "MIX_WITH_OTHERS") {
-                        engine.exclusiveAudioMode = "MIX_WITH_OTHERS"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-                    RadioLine(title: "Exclusive (Mute on other apps)", isSelected: engine.exclusiveAudioMode == "EXCLUSIVE") {
-                        engine.exclusiveAudioMode = "EXCLUSIVE"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-                    RadioLine(title: "Always Play", isSelected: engine.exclusiveAudioMode == "ALWAYS_PLAY") {
-                        engine.exclusiveAudioMode = "ALWAYS_PLAY"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-                }
-
-                // Headset Disconnect
-                Toggle(isOn: Binding(
-                    get: { engine.stopOnHeadsetDisconnect },
-                    set: { newVal in
-                        engine.stopOnHeadsetDisconnect = newVal
-                        engine.sendConfigSync()
-                    }
-                )) {
-                    Text("Pause stream on headset disconnection")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.white)
-                }
-                .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-
-                // Available Adapter IPs
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("AVAILABLE ADAPTER IPS:")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                        Spacer()
-                        Button("[ REFRESH ]") {
-                            engine.refreshAdapterIps()
-                        }
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(M3.primary)
-                    }
-
-                    Text(engine.availableIpListText.isEmpty ? "en0        : 127.0.0.1" : engine.availableIpListText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(M3.tertiary)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(M3.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-                }
-
-                // Application Version & Updates Section
+                // 1. UPDATES & VERSION (TOP)
                 VStack(alignment: .leading, spacing: 8) {
                     let buildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
                     let buildStr = buildSha != "dev" ? " (\(buildSha.prefix(7)))" : ""
-                    Text("Version: v\(appVersion)\(buildStr)")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    Text("AirSpeaker v\(appVersion)\(buildStr)")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
                         .foregroundColor(M3.primary)
 
                     Button(action: {
@@ -1465,11 +1324,9 @@ struct SettingsStudioTab: View {
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(M3.primary)
                                 Spacer()
-                                Button("[ CANCEL ]") {
-                                    engine.cancelUpdateDownload()
-                                }
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.3, blue: 0.3))
+                                Button("[ CANCEL ]") { engine.cancelUpdateDownload() }
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Color(red: 1.0, green: 0.3, blue: 0.3))
                             }
                         }
                     } else if let fileUrl = engine.downloadedUpdateFileUrl {
@@ -1478,9 +1335,7 @@ struct SettingsStudioTab: View {
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                                 .foregroundColor(M3.tertiary)
                             HStack(spacing: 8) {
-                                Button(action: {
-                                    showInstallShareSheet = true
-                                }) {
+                                Button(action: { showInstallShareSheet = true }) {
                                     Text("⚡ INSTALL NOW")
                                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                                         .foregroundColor(M3.onTertiaryContainer)
@@ -1493,9 +1348,7 @@ struct SettingsStudioTab: View {
                                 }
 
                                 Button(action: {
-                                    if !engine.openDownloadsInFilesApp() {
-                                        showExportPicker = true
-                                    }
+                                    if !engine.openDownloadsInFilesApp() { showExportPicker = true }
                                 }) {
                                     Text("📂 SEE IN FILES")
                                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -1510,9 +1363,7 @@ struct SettingsStudioTab: View {
                             }
                         }
                     } else if !engine.updateDownloadUrl.isEmpty && engine.updateDownloadUrl != "https://github.com/HSAdib/AirSpeaker/releases/latest" {
-                        Button(action: {
-                            engine.startUpdateDownload()
-                        }) {
+                        Button(action: { engine.startUpdateDownload() }) {
                             Text("⬇ DOWNLOAD UPDATE (\(engine.updateAvailableVersion))")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                                 .foregroundColor(M3.tertiary)
@@ -1531,188 +1382,116 @@ struct SettingsStudioTab: View {
                 .padding(10)
                 .background(M3.surface)
                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
+
+                // 2. AUDIO ENGINE & PLAYBACK BEHAVIOR
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("AUDIO ENGINE & PLAYBACK:")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+
+                    RadioLine(title: "AVAudioEngine Low-Latency", isSelected: engine.outputEngineMode == "OBOE_LOW_LATENCY") {
+                        engine.outputEngineMode = "OBOE_LOW_LATENCY"
+                        engine.sendConfigSync()
+                    }
+                    RadioLine(title: "Standard AudioUnit Output", isSelected: engine.outputEngineMode == "AUDIOTRACK_STANDARD") {
+                        engine.outputEngineMode = "AUDIOTRACK_STANDARD"
+                        engine.sendConfigSync()
+                    }
+
+                    Divider().background(Color(white: 0.2))
+
+                    Text("AUDIO FOCUS:")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(Color(white: 0.7))
+
+                    RadioLine(title: "Mix With Others", isSelected: engine.exclusiveAudioMode == "MIX_WITH_OTHERS") {
+                        engine.exclusiveAudioMode = "MIX_WITH_OTHERS"
+                        engine.applyAudioSessionMode()
+                        engine.sendConfigSync()
+                    }
+                    RadioLine(title: "Exclusive (Mute on other apps)", isSelected: engine.exclusiveAudioMode == "EXCLUSIVE") {
+                        engine.exclusiveAudioMode = "EXCLUSIVE"
+                        engine.applyAudioSessionMode()
+                        engine.sendConfigSync()
+                    }
+                    RadioLine(title: "Always Play", isSelected: engine.exclusiveAudioMode == "ALWAYS_PLAY") {
+                        engine.exclusiveAudioMode = "ALWAYS_PLAY"
+                        engine.applyAudioSessionMode()
+                        engine.sendConfigSync()
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { engine.stopOnHeadsetDisconnect },
+                        set: { engine.stopOnHeadsetDisconnect = $0; engine.sendConfigSync() }
+                    )) {
+                        Text("Pause stream on headset disconnection")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.white)
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+                }
+                .padding(10)
+                .background(M3.surface)
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
+
+                // 3. UNIVERSAL MASTER EQUALIZER
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("UNIVERSAL EQUALIZER (5-BAND):")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(.white)
+                        Spacer()
+                        StudioEQCornerButton(enabled: engine.universalEQ.enabled) {
+                            showUniversalEQSheet = true
+                        }
+                        .sheet(isPresented: $showUniversalEQSheet) {
+                            StudioEqualizerSheetView(title: "UNIVERSAL EQUALIZER", config: $engine.universalEQ, engine: engine)
+                        }
+                    }
+
+                    Toggle(isOn: $engine.universalApplyTx) {
+                        Text("Apply to Outbound Audio (SERVE / HOST)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(Color(white: 0.8))
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+
+                    Toggle(isOn: $engine.universalApplyRx) {
+                        Text("Apply to Inbound Audio (PLAYER / JOIN)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(Color(white: 0.8))
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+                }
+                .padding(10)
+                .background(M3.surface)
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
+
+                // 4. NETWORK INTERFACES
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("LOCAL NETWORK IPS:")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(.white)
+                        Spacer()
+                        Button("[ REFRESH ]") { engine.refreshAdapterIps() }
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(M3.primary)
+                    }
+
+                    Text(engine.availableIpListText.isEmpty ? "en0        : 127.0.0.1" : engine.availableIpListText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(M3.tertiary)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(M3.surfaceLow)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
+                }
+                .padding(10)
+                .background(M3.surface)
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
             }
             .padding(14)
-        }
-    }
-}
-
-// MARK: - Server Picker Card View
-struct ServerPickerCardView: View {
-    @ObservedObject var engine: AirSpeakerEngine
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("AVAILABLE SERVERS")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(M3.primary)
-                Spacer()
-                let isConn = (engine.selectedServerIp != nil && !engine.selectedServerIp!.isEmpty)
-                let hintText: String = {
-                    if isConn {
-                        return "✔ Connected: \(engine.connectedServerName) (\(engine.selectedServerIp!))"
-                    } else if engine.discoveredServers.count == 1 {
-                        return "1 server found on Wi-Fi — tap Connect"
-                    } else if engine.discoveredServers.count > 1 {
-                        return "\(engine.discoveredServers.count) servers on Wi-Fi — tap Connect"
-                    } else {
-                        return "Scanning Wi-Fi for available servers..."
-                    }
-                }()
-                Text(hintText)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(isConn ? M3.primary : M3.onSurfaceVariant)
-                if isConn {
-                    Button(action: {
-                        engine.clearSelectedServer()
-                    }) {
-                        Text("DISCONNECT")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(red: 1.0, green: 0.45, blue: 0.45))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(white: 0.15))
-                            .cornerRadius(10)
-                    }
-                }
-                Button(action: {
-                    engine.broadcastBeacon()
-                }) {
-                    Text("↻ SCAN")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(M3.primary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(white: 0.15))
-                        .cornerRadius(10)
-                }
-            }
-
-            if engine.discoveredServers.isEmpty {
-                Text("No servers detected yet on Wi-Fi")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(M3.onSurfaceVariant)
-                    .padding(.vertical, 4)
-            } else {
-                ForEach(engine.discoveredServers) { server in
-                    let isCurrent = (server.ip == engine.selectedServerIp)
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(server.hostname) (\(server.ip))")
-                                .font(.system(size: 12, weight: isCurrent ? .bold : .regular, design: .monospaced))
-                                .foregroundColor(isCurrent ? M3.primary : M3.onSurface)
-                            Text("Port \(server.port) • \(server.serving ? "Streaming Audio" : "Idle")")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(M3.onSurfaceVariant)
-                        }
-                        Spacer()
-                        Button(action: {
-                            engine.selectServer(ip: server.ip, manual: true)
-                        }) {
-                            Text(isCurrent ? "CONNECTED" : "CONNECT")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(isCurrent ? M3.onSurfaceVariant : M3.primary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isCurrent ? Color.gray : M3.primary, lineWidth: 1))
-                        }
-                        .disabled(isCurrent)
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        }
-        .padding(10)
-        .background(M3.surface)
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(white: 0.2), lineWidth: 1))
-    }
-}
-
-// MARK: - Live Delay Graph View (Canvas)
-struct LiveDelayGraphView: View {
-    let history: [Double]
-    let targetMs: Double
-    let currentBufMs: Double
-
-    var body: some View {
-        VStack(spacing: 2) {
-            HStack {
-                let estTotal = Int(currentBufMs + 35.0)
-                Text(String(format: "BUF: %.1f ms | EST: ~%d ms | TGT: %.0f ms", currentBufMs, estTotal, targetMs))
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(M3.primary)
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-
-            GeometryReader { geo in
-                let w = geo.size.width
-                let h = geo.size.height
-                let maxMs: Double = max(160.0, targetMs + 40.0)
-
-                ZStack {
-                    M3.surfaceLow
-
-                    // Grid lines at 40, 80, 120 ms
-                    Path { path in
-                        let gridSteps = maxMs > 160.0 ? [40.0, 80.0, 120.0, 160.0, 200.0] : [40.0, 80.0, 120.0]
-                        for ms in gridSteps where ms < maxMs {
-                            let y = CGFloat(h - (ms / maxMs) * h)
-                            path.move(to: CGPoint(x: 0, y: y))
-                            path.addLine(to: CGPoint(x: w, y: y))
-                        }
-                    }
-                    .stroke(Color(white: 0.15), lineWidth: 1)
-
-                    // Dashed target line
-                    Path { path in
-                        let targetY = CGFloat(h - (min(targetMs, maxMs) / maxMs) * h)
-                        path.move(to: CGPoint(x: 0, y: targetY))
-                        path.addLine(to: CGPoint(x: w, y: targetY))
-                    }
-                    .stroke(Color(white: 0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-
-                    // Buffer curve
-                    if history.count > 1 {
-                        Path { path in
-                            let step = w / CGFloat(max(1, history.count - 1))
-                            for (idx, val) in history.enumerated() {
-                                let x = CGFloat(idx) * step
-                                let clamped = min(max(val, 0.0), maxMs)
-                                let y = CGFloat(h - (clamped / maxMs) * h)
-                                if idx == 0 {
-                                    path.move(to: CGPoint(x: x, y: y))
-                                } else {
-                                    path.addLine(to: CGPoint(x: x, y: y))
-                                }
-                            }
-                        }
-                        .stroke(currentBufMs > targetMs + 20.0 ? Color(red: 1.0, green: 0.53, blue: 0.0) : M3.tertiary, lineWidth: 2)
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-            }
-            .frame(height: 80)
-        }
-    }
-}
-
-// MARK: - Reusable Monospace UI Components
-struct RadioChip: View {
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: isSelected ? .bold : .regular, design: .monospaced))
-                .foregroundColor(isSelected ? M3.tertiary : Color(white: 0.6))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(isSelected ? Color(red: 0.06, green: 0.13, blue: 0.06) : Color(white: 0.05))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSelected ? M3.tertiary : Color(white: 0.2), lineWidth: 1))
         }
     }
 }

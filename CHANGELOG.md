@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.2] - 2026-11-30
+### Changed
+- **Automated Virtual Speaker Provisioning**:
+  - Windows installer (`AirSpeaker-Setup.exe`) and Linux installer (`install_linux.sh`) now automatically provision `AirSpeaker Virtual Speaker` on installation and cleanly restore/remove it on uninstall with no manual button presses.
+  - Portable Windows and Linux launches automatically ensure the virtual speaker is ready on startup (and skip duplicate UAC prompts when already elevated).
+- **Unified 4-Tab Layout & Rebuilt Settings Panel (All 5 OSes)**:
+  - Removed the redundant desktop `VIRTUAL DEVICE` tab so Windows, macOS, Linux, Android, and iOS share the same 4-tab layout (`PLAY | SERVE | PARTY | SETTINGS`).
+  - Moved **Updates & Version** to the top of the **Settings** tab across all platforms.
+  - Streamlined Settings to keep only essential controls (updates, capture/virtual speaker routing, master EQ, audio focus/engine, tray/firewall, and active network IP).
+
 ## [1.1.1] - 2026-11-29
 ### Fixed
 - **Bluetooth Earbuds Playback Stability (PC, Android & iOS)**:

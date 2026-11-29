@@ -53,6 +53,7 @@ _DEFAULTS: Dict[str, Any] = {
     "use_virtual_speaker": False,
     "previous_default_output_id": "",
     "virtual_output_active": False,
+    "virtual_driver_auto_provisioned": False,
 }
 
 

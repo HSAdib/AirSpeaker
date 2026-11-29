@@ -94,6 +94,19 @@ def _clear_timer_resolution(period_ms: int = 1) -> None:
 
 
 def main() -> None:
+    if "--install-virtual-driver" in sys.argv:
+        from virtual_device import create_airspeaker_virtual_device
+        ok, msg, _ = create_airspeaker_virtual_device()
+        print(msg)
+        sys.exit(0 if ok else 1)
+
+    if "--uninstall-virtual-driver" in sys.argv:
+        from config import load
+        from virtual_device import remove_airspeaker_virtual_device
+        ok, msg = remove_airspeaker_virtual_device(load())
+        print(msg)
+        sys.exit(0 if ok else 1)
+
     logger.info("Air Speaker PC starting")
 
     _set_timer_resolution(1)

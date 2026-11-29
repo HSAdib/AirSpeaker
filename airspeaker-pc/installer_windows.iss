@@ -4,7 +4,7 @@
 
 #define MyAppName "AirSpeaker"
 #ifndef MyAppVersion
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.2"
 #endif
 #define MyAppPublisher "Hasan Shahriar Adib"
 #define MyAppURL "https://github.com/HSAdib/AirSpeaker"
@@ -21,7 +21,8 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={localappdata}\Programs\AirSpeaker
 DefaultGroupName=AirSpeaker
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..
 OutputBaseFilename=AirSpeaker-Setup
 SetupIconFile=vendor\app_icon.ico
@@ -47,4 +48,8 @@ Name: "{group}\{cm:UninstallProgram,AirSpeaker}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\AirSpeaker"; Filename: "{app}\AirSpeaker.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\AirSpeaker.exe"; Parameters: "--install-virtual-driver"; StatusMsg: "Setting up AirSpeaker Virtual Speaker..."; Flags: runhidden waituntilterminated
 Filename: "{app}\AirSpeaker.exe"; Description: "{cm:LaunchProgram,AirSpeaker}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\AirSpeaker.exe"; Parameters: "--uninstall-virtual-driver"; RunOnceId: "RemoveAirSpeakerVirtualDevice"; Flags: runhidden waituntilterminated

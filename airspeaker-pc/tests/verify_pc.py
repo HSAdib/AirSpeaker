@@ -1832,6 +1832,22 @@ def test_vbcable_dynamic_url_and_arch() -> None:
         check(name, False, str(exc))
 
 
+def test_v112_settings_and_auto_provision() -> None:
+    name = "v1.1.2 version, auto-provision config default & elevated helper"
+    try:
+        import config
+        import version
+        import virtual_device
+
+        assert version.APP_VERSION == "1.1.2", f"Expected 1.1.2, got {version.APP_VERSION}"
+        assert "virtual_driver_auto_provisioned" in config._DEFAULTS, "Missing virtual_driver_auto_provisioned default"
+        assert callable(getattr(virtual_device, "is_process_elevated", None)), "Missing is_process_elevated()"
+        assert callable(getattr(virtual_device, "has_airspeaker_virtual_speaker", None)), "Missing has_airspeaker_virtual_speaker()"
+        check(name, True, f"APP_VERSION={version.APP_VERSION}, config & virtual_device helpers verified")
+    except Exception as exc:
+        check(name, False, str(exc))
+
+
 def main() -> None:
     print("=" * 60)
     print("Air Speaker PC - Verification Tests")
@@ -1865,6 +1881,7 @@ def main() -> None:
     test_virtual_speaker_identity_and_routing()
     test_bluetooth_playback_resilience()
     test_vbcable_dynamic_url_and_arch()
+    test_v112_settings_and_auto_provision()
 
     print()
     print("=" * 60)

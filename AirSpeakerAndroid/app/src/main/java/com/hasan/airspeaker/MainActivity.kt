@@ -259,8 +259,8 @@ class MainActivity : AppCompatActivity() {
     private val bitrateValues = listOf("10", "24", "32", "64", "96", "128", "160", "192", "256", "320")
 
     private fun computeExpectedDelayMs(): Pair<Int, String> {
-        val isOpus = binding.rbCodecOpus.isChecked || binding.rbPlayerCodecOpus.isChecked
-        val bitrate = bitrateValues.getOrElse(binding.spinnerBitrate.selectedItemPosition) { "128" }.toIntOrNull() ?: 128
+        val isOpus = binding.rbPlayerCodecOpus.isChecked
+        val bitrate = bitrateValues.getOrElse(binding.spPlayerBitrate.selectedItemPosition) { "128" }.toIntOrNull() ?: 128
         val frameMs = if (!isOpus) 5 else currentFrameMs
         val bufMs = quantizeTarget(AudioNative.safeGetTargetBufferMs()).toInt()
         val captureMs = 10
@@ -280,9 +280,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateCodecBitrateUiState(isOpus: Boolean) {
-        binding.spinnerBitrate.isEnabled = isOpus
         binding.spPlayerBitrate.isEnabled = isOpus
-        binding.spinnerBitrate.alpha = if (isOpus) 1.0f else 0.45f
         binding.spPlayerBitrate.alpha = if (isOpus) 1.0f else 0.45f
         if (!isOpus) currentFrameMs = 5
     }
@@ -312,7 +310,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setAllBitrateSpinnersProgrammatically(pos: Int) {
-        setBitrateSpinnerProgrammatically(binding.spinnerBitrate, pos)
         setBitrateSpinnerProgrammatically(binding.spPlayerBitrate, pos)
         setBitrateSpinnerProgrammatically(binding.spinnerPartyHostBitrate, pos)
     }
@@ -339,8 +336,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updatePartyJoinHostSettingsCard() {
-        val isOpus = binding.rbCodecOpus.isChecked || binding.rbPlayerCodecOpus.isChecked
-        val kbps = bitrateValues.getOrElse(binding.spinnerBitrate.selectedItemPosition) { "192" }
+        val isOpus = binding.rbPlayerCodecOpus.isChecked
+        val kbps = bitrateValues.getOrElse(binding.spPlayerBitrate.selectedItemPosition) { "192" }
         val codecLabel = if (isOpus) "Opus ($kbps kbps, ${currentFrameMs}ms)" else "Lossless PCM16 (5ms)"
         val bufMode = when (binding.rgBufferMode.checkedRadioButtonId) {
             R.id.rbBufLow -> "LOW (20ms)"
@@ -1474,8 +1471,6 @@ class MainActivity : AppCompatActivity() {
                 return v
             }
         }
-        binding.spinnerBitrate.adapter = bitrateAdapter
-        binding.spinnerBitrate.setSelection(7) // 192 Kbps studio default
 
         val playerBitrateAdapter = object : ArrayAdapter<String>(
             this,
@@ -1529,9 +1524,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             }
         }
-        binding.spinnerBitrate.onItemSelectedListener = makeBitrateListener(binding.spinnerBitrate)
         binding.spPlayerBitrate.onItemSelectedListener = makeBitrateListener(binding.spPlayerBitrate)
-        spinnerProgrammaticTarget[binding.spinnerBitrate.id] = 7
         spinnerProgrammaticTarget[binding.spPlayerBitrate.id] = 7
 
         // Buffer target sliders (synchronized across PLAY, SERVE, PARTY HOST, and PARTY JOIN)
@@ -1635,7 +1628,7 @@ class MainActivity : AppCompatActivity() {
                     try {
                         syncServeAndPlaySoundMode("QUALITY")
                         currentFrameMs = 10
-                        binding.rbCodecOpus.isChecked = true
+                        binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPartyHostCodecOpus.isChecked = true
                         binding.layoutPartyHostBitrate.visibility = View.VISIBLE
@@ -1656,7 +1649,7 @@ class MainActivity : AppCompatActivity() {
                     try {
                         syncServeAndPlaySoundMode("GAMING")
                         currentFrameMs = 5
-                        binding.rbCodecOpus.isChecked = true
+                        binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPartyHostCodecOpus.isChecked = true
                         binding.layoutPartyHostBitrate.visibility = View.VISIBLE
@@ -1677,7 +1670,7 @@ class MainActivity : AppCompatActivity() {
                     try {
                         syncServeAndPlaySoundMode("BALANCED")
                         currentFrameMs = 5
-                        binding.rbCodecOpus.isChecked = true
+                        binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPlayerCodecOpus.isChecked = true
                         binding.rbPartyHostCodecOpus.isChecked = true
                         binding.layoutPartyHostBitrate.visibility = View.VISIBLE
@@ -1702,7 +1695,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            updateCodecBitrateUiState(binding.rbCodecOpus.isChecked)
+            updateCodecBitrateUiState(binding.rbPlayerCodecOpus.isChecked)
             onLocalSettingChanged()
         }
 
@@ -1773,8 +1766,7 @@ class MainActivity : AppCompatActivity() {
             suppressSync = true
             try {
                 syncServeAndPlaySoundMode("CUSTOM")
-                binding.rbCodecOpus.isChecked = isOpus
-                binding.rbCodecPcm.isChecked = !isOpus
+                binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecPcm.isChecked = !isOpus
                 binding.rbPartyHostCodecOpus.isChecked = isOpus
@@ -1790,10 +1782,6 @@ class MainActivity : AppCompatActivity() {
         binding.rgPlayerCodec.setOnCheckedChangeListener { _, checkedId ->
             if (suppressSync || isPartyJoinedActive) return@setOnCheckedChangeListener
             applyCodecSelection(checkedId == R.id.rbPlayerCodecOpus)
-        }
-        binding.rgCodec.setOnCheckedChangeListener { _, checkedId ->
-            if (suppressSync || isPartyJoinedActive) return@setOnCheckedChangeListener
-            applyCodecSelection(checkedId == R.id.rbCodecOpus)
         }
         binding.rgPartyHostCodec.setOnCheckedChangeListener { _, checkedId ->
             val isOpus = (checkedId == binding.rbPartyHostCodecOpus.id)
@@ -2382,7 +2370,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvUpdateStatus.text = "Cancelling download..."
         }
 
-        updateCodecBitrateUiState(binding.rbCodecOpus.isChecked)
+        updateCodecBitrateUiState(binding.rbPlayerCodecOpus.isChecked)
         showPartyScreen("CHOOSER")
         binding.root.post { suppressSync = false }
     }
@@ -2530,8 +2518,8 @@ class MainActivity : AppCompatActivity() {
                 R.id.rbProfileBalanced -> "BALANCED"
                 else -> "CUSTOM"
             })
-            put("codec", if (binding.rbCodecOpus.isChecked || binding.rbPlayerCodecOpus.isChecked) 1 else 0)
-            put("opus_bitrate_kbps", bitrateValues.getOrElse(binding.spinnerBitrate.selectedItemPosition) { "192" }.toInt())
+            put("codec", if (binding.rbPlayerCodecOpus.isChecked) 1 else 0)
+            put("opus_bitrate_kbps", bitrateValues.getOrElse(binding.spPlayerBitrate.selectedItemPosition) { "192" }.toInt())
             put("frame_ms", currentFrameMs)
             put("buffer_mode", when (binding.rgBufferMode.checkedRadioButtonId) {
                 R.id.rbBufLow -> "LOW"
@@ -2739,8 +2727,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (json.has("codec")) {
                 val isOpus = (json.getInt("codec") == 1)
-                binding.rbCodecOpus.isChecked = isOpus
-                binding.rbCodecPcm.isChecked = !isOpus
+                binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecOpus.isChecked = isOpus
                 binding.rbPlayerCodecPcm.isChecked = !isOpus
                 binding.rbPartyHostCodecOpus.isChecked = isOpus
@@ -2757,7 +2744,7 @@ class MainActivity : AppCompatActivity() {
             if (json.has("frame_ms")) {
                 currentFrameMs = json.getInt("frame_ms")
             }
-            updateCodecBitrateUiState(binding.rbCodecOpus.isChecked)
+            updateCodecBitrateUiState(binding.rbPlayerCodecOpus.isChecked)
             updateExpectedDelayUI()
             updatePartyJoinHostSettingsCard()
 
