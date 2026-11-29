@@ -1720,6 +1720,49 @@ def test_virtual_speaker_identity_and_routing() -> None:
         check(name, False, str(exc))
 
 
+def test_bluetooth_playback_resilience() -> None:
+    name = "Bluetooth playback detection, 48kHz->44.1kHz resampling & BT buffer floor"
+    try:
+        from audio_output import (
+            AudioReceiver,
+            is_bluetooth_device_name,
+            is_bluetooth_hfp_name,
+            resample_pcm16_stereo,
+        )
+
+        if not is_bluetooth_hfp_name("Galaxy Buds2 Pro Hands-Free AG Audio"):
+            check(name, False, "Failed to detect Hands-Free AG Audio endpoint")
+            return
+        if is_bluetooth_hfp_name("Galaxy Buds2 Pro Stereo"):
+            check(name, False, "Falsely flagged Stereo A2DP endpoint as HFP")
+            return
+        if not is_bluetooth_device_name("Headphones (AirPods Pro)"):
+            check(name, False, "Failed to detect Bluetooth earbuds name")
+            return
+
+        # 48kHz -> 44.1kHz resampling of 10ms stereo PCM16 (480 frames -> 441 frames)
+        in_frames = 480
+        t = np.arange(in_frames, dtype=np.float32) / 48000.0
+        sine = (np.sin(2.0 * np.pi * 440.0 * t) * 12000.0).astype(np.int16)
+        pcm_in = np.column_stack((sine, sine)).tobytes()
+        pcm_out = resample_pcm16_stereo(pcm_in, 48000, 44100)
+        expected_bytes = 441 * 2 * 2
+        if len(pcm_out) != expected_bytes:
+            check(name, False, f"Resampled byte count mismatch: got {len(pcm_out)}, expected {expected_bytes}")
+            return
+
+        rx = AudioReceiver(port=0, target_buffer_ms=30.0)
+        rx._is_bluetooth_output = True
+        min_pkts, max_pkts = rx._compute_buffer_packet_bounds()
+        if min_pkts < 12 or max_pkts <= min_pkts:
+            check(name, False, f"BT buffer bounds too small: min={min_pkts}, max={max_pkts}")
+            return
+
+        check(name, True, f"HFP/Stereo detection, 48k->44.1k resample ({len(pcm_out)}B), BT bounds=({min_pkts},{max_pkts})")
+    except Exception as exc:
+        check(name, False, str(exc))
+
+
 def main() -> None:
     print("=" * 60)
     print("Air Speaker PC - Verification Tests")
@@ -1751,6 +1794,7 @@ def main() -> None:
     test_cross_platform_polish_and_ios_first_beacon()
     test_defaults_and_party_host_isolation()
     test_virtual_speaker_identity_and_routing()
+    test_bluetooth_playback_resilience()
 
     print()
     print("=" * 60)

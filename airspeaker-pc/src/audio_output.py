@@ -68,6 +68,37 @@ _MAPPER_KEYWORDS = [
     "primary sound capture driver",
 ]
 
+_BT_HFP_KEYWORDS = (
+    "hands-free",
+    "ag audio",
+    "hfp",
+    "sco",
+)
+
+_BT_KEYWORDS = (
+    "bluetooth",
+    "a2dp",
+    "bth",
+    "bluez",
+    "airpods",
+    "galaxy buds",
+    "earbuds",
+    "wf-1000",
+    "wh-1000",
+)
+
+
+def is_bluetooth_hfp_name(name: str) -> bool:
+    """Return True if the device name indicates a low-bandwidth Bluetooth Hands-Free (HFP/SCO) endpoint."""
+    low = (name or "").lower()
+    return any(kw in low for kw in _BT_HFP_KEYWORDS)
+
+
+def is_bluetooth_device_name(name: str) -> bool:
+    """Return True if the device name indicates a Bluetooth audio endpoint."""
+    low = (name or "").lower()
+    return is_bluetooth_hfp_name(low) or any(kw in low for kw in _BT_KEYWORDS)
+
 
 def normalize_device_name(name: str) -> str:
     """Normalize a device name so Loopback and Output endpoints of the same device can be matched."""
@@ -114,6 +145,8 @@ def list_output_devices() -> List[Dict]:
                             "channels": CHANNELS,
                             "is_default": (sink_name == default_sink),
                             "is_virtual": is_virt,
+                            "is_bluetooth": is_bluetooth_device_name(sink_name),
+                            "is_bt_hfp": is_bluetooth_hfp_name(sink_name),
                         })
         except Exception:
             pass
@@ -195,11 +228,18 @@ def list_output_devices() -> List[Dict]:
                     "channels": c["channels"],
                     "is_default": c["is_default"],
                     "is_virtual": c["is_virtual"],
+                    "is_bluetooth": is_bluetooth_device_name(c["name"]),
+                    "is_bt_hfp": is_bluetooth_hfp_name(c["name"]),
                     "alt_indices": norm_indices[key],
                 })
 
-            # Sort real default speakers/headphones first, followed by other physical outputs, then virtual cables
-            devices.sort(key=lambda d: (not d.get("is_default", False), d.get("is_virtual", False), d.get("name", "")))
+            # Sort real default speakers/headphones first, deprioritizing BT Hands-Free (HFP) and virtual cables
+            devices.sort(key=lambda d: (
+                not d.get("is_default", False),
+                d.get("is_virtual", False),
+                d.get("is_bt_hfp", False),
+                d.get("name", ""),
+            ))
         finally:
             pa.terminate()
     except Exception as exc:
@@ -282,6 +322,24 @@ def _open_pyaudio_output_with_fallback(
     return None, sample_rate, channels, False
 
 
+def resample_pcm16_stereo(pcm_bytes: bytes, in_rate: int, out_rate: int) -> bytes:
+    """Resample interleaved int16 stereo PCM from in_rate to out_rate cleanly."""
+    if not pcm_bytes or in_rate <= 0 or out_rate <= 0 or in_rate == out_rate:
+        return pcm_bytes
+    samples = np.frombuffer(pcm_bytes, dtype=np.int16)
+    if samples.size < 4:
+        return pcm_bytes
+    stereo = samples.reshape(-1, 2).astype(np.float32)
+    in_frames = stereo.shape[0]
+    out_frames = max(1, int(round(in_frames * float(out_rate) / float(in_rate))))
+    x_old = np.linspace(0.0, 1.0, in_frames, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, out_frames, endpoint=False)
+    ch0 = np.interp(x_new, x_old, stereo[:, 0])
+    ch1 = np.interp(x_new, x_old, stereo[:, 1])
+    out = np.column_stack((ch0, ch1)).clip(-32768.0, 32767.0).astype(np.int16)
+    return out.tobytes()
+
+
 class AudioReceiver:
     """
     Listens on UDP port 5004 for incoming audio streams (from Phone or Party Host),
@@ -358,6 +416,8 @@ class AudioReceiver:
     def _compute_buffer_packet_bounds(self) -> Tuple[int, int]:
         frame_ms = max(1.0, getattr(self, "_frame_duration_ms", 5.0))
         target_ms = max(10.0, float(self._target_buffer_ms))
+        if getattr(self, "_is_bluetooth_output", False):
+            target_ms = max(60.0, min(180.0, target_ms))
         queue_cap = self._pcm_queue.maxlen or 128
         min_packets = max(2, min(queue_cap - 6, int(round(target_ms / frame_ms))))
         max_packets = max(min_packets + 4, min(queue_cap - 1, int(round((target_ms + 30.0) / frame_ms))))
