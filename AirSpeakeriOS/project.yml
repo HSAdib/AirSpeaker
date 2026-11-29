@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: "1.3.1"
+    MARKETING_VERSION: "1.3.2"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     ENABLE_BITCODE: NO
@@ -35,6 +35,7 @@ targets:
         UIBackgroundModes:
           - audio
         NSCameraUsageDescription: "AirSpeaker uses the camera to scan Party Host QR codes for instant connection."
+        NSMicrophoneUsageDescription: "AirSpeaker uses microphone permission when full-duplex audio routing is active."
         NSPhotoLibraryUsageDescription: "AirSpeaker needs photo library access to scan saved QR code images."
         NSLocalNetworkUsageDescription: "AirSpeaker uses your local network (UDP 5004, 5005) for ultra-low-latency audio streaming and device discovery."
         UISupportedInterfaceOrientations:
@@ -43,6 +44,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     frameworks:
       - framework: AVFoundation.framework
+      - framework: AVKit.framework
       - framework: AudioToolbox.framework
       - framework: CoreMedia.framework
       - framework: ReplayKit.framework

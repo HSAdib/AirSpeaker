@@ -226,47 +226,52 @@ public final class Swift5BandBiquadDSP {
 
             let dryL = Double(left[n])
             let dryR = Double(right[n])
-            var xL = dryL * preamp
-            var xR = dryR * preamp
-            var okL = true
-            var okR = true
+            var mixL = dryL
+            var mixR = dryR
 
-            for b in 0..<5 {
-                let c = localCoeffs[b]
-                if !c.active { continue }
+            if wetMix > 0.0 {
+                var xL = dryL * preamp
+                var xR = dryR * preamp
+                var okL = true
+                var okR = true
 
-                if okL {
-                    let yL = c.b0 * xL + z1[b][0]
-                    let nz1L = c.b1 * xL - c.a1 * yL + z2[b][0]
-                    let nz2L = c.b2 * xL - c.a2 * yL
-                    if yL.isFinite && nz1L.isFinite && nz2L.isFinite {
-                        z1[b][0] = nz1L
-                        z2[b][0] = nz2L
-                        xL = yL
-                    } else {
-                        z1[b][0] = 0.0; z2[b][0] = 0.0
-                        okL = false
+                for b in 0..<5 {
+                    let c = localCoeffs[b]
+                    if !c.active { continue }
+
+                    if okL {
+                        let yL = c.b0 * xL + z1[b][0]
+                        let nz1L = c.b1 * xL - c.a1 * yL + z2[b][0]
+                        let nz2L = c.b2 * xL - c.a2 * yL
+                        if yL.isFinite && nz1L.isFinite && nz2L.isFinite {
+                            z1[b][0] = nz1L
+                            z2[b][0] = nz2L
+                            xL = yL
+                        } else {
+                            z1[b][0] = 0.0; z2[b][0] = 0.0
+                            okL = false
+                        }
+                    }
+                    if okR {
+                        let yR = c.b0 * xR + z1[b][1]
+                        let nz1R = c.b1 * xR - c.a1 * yR + z2[b][1]
+                        let nz2R = c.b2 * xR - c.a2 * yR
+                        if yR.isFinite && nz1R.isFinite && nz2R.isFinite {
+                            z1[b][1] = nz1R
+                            z2[b][1] = nz2R
+                            xR = yR
+                        } else {
+                            z1[b][1] = 0.0; z2[b][1] = 0.0
+                            okR = false
+                        }
                     }
                 }
-                if okR {
-                    let yR = c.b0 * xR + z1[b][1]
-                    let nz1R = c.b1 * xR - c.a1 * yR + z2[b][1]
-                    let nz2R = c.b2 * xR - c.a2 * yR
-                    if yR.isFinite && nz1R.isFinite && nz2R.isFinite {
-                        z1[b][1] = nz1R
-                        z2[b][1] = nz2R
-                        xR = yR
-                    } else {
-                        z1[b][1] = 0.0; z2[b][1] = 0.0
-                        okR = false
-                    }
-                }
+
+                if !okL { xL = dryL }
+                if !okR { xR = dryR }
+                mixL = dryMix * dryL + wetMix * xL
+                mixR = dryMix * dryR + wetMix * xR
             }
-
-            if !okL { xL = dryL }
-            if !okR { xR = dryR }
-            var mixL = dryMix * dryL + wetMix * xL
-            var mixR = dryMix * dryR + wetMix * xR
             if applyGain {
                 mixL *= dGain
                 mixR *= dGain
@@ -295,44 +300,69 @@ public final class Swift5BandBiquadDSP {
 
     public func processInt16Samples(_ samples: inout [Int16], channels: Int = 2) {
         let ch = channels == 1 ? 1 : 2
-        let (isEn, preamp, _, localCoeffs) = snapshotAndPrepareState(channels: ch)
-        guard isEn, !samples.isEmpty else { return }
+        let (isEn, preamp, sr, localCoeffs) = snapshotAndPrepareState(channels: ch)
+        guard !samples.isEmpty, (isEn || eqMix > 0.0001) else { return }
 
         let numFrames = samples.count / ch
-        let knee: Double = 0.85
-        let invOneMinusKnee: Double = 1.0 / (1.0 - knee)
+        let mixTarget: Double = isEn ? 1.0 : 0.0
+        let mixStep: Double = 1.0 / (0.012 * sr)
+        let attCoeff: Double = exp(-1.0 / (0.001 * sr))
+        let relCoeff: Double = exp(-1.0 / (0.100 * sr))
+        let limThresh: Double = 0.96
 
         for n in 0..<numFrames {
+            if eqMix < mixTarget {
+                eqMix = min(mixTarget, eqMix + mixStep)
+            } else if eqMix > mixTarget {
+                eqMix = max(mixTarget, eqMix - mixStep)
+            }
+            let wetMix = eqMix
+            let dryMix = 1.0 - wetMix
+
+            var proc0 = 0.0
+            var proc1 = 0.0
             for c in 0..<ch {
                 let dry = Double(samples[n * ch + c]) / 32768.0
-                var x = dry * preamp
-                var stateOk = true
-                for b in 0..<5 {
-                    let coeff = localCoeffs[b]
-                    if !coeff.active { continue }
-                    let y = coeff.b0 * x + z1[b][c]
-                    let nz1 = coeff.b1 * x - coeff.a1 * y + z2[b][c]
-                    let nz2 = coeff.b2 * x - coeff.a2 * y
-                    if !y.isFinite || !nz1.isFinite || !nz2.isFinite {
-                        z1[b][c] = 0.0
-                        z2[b][c] = 0.0
-                        stateOk = false
-                        break
+                var mixed = dry
+                if wetMix > 0.0 {
+                    var x = dry * preamp
+                    var stateOk = true
+                    for b in 0..<5 {
+                        let coeff = localCoeffs[b]
+                        if !coeff.active { continue }
+                        let y = coeff.b0 * x + z1[b][c]
+                        let nz1 = coeff.b1 * x - coeff.a1 * y + z2[b][c]
+                        let nz2 = coeff.b2 * x - coeff.a2 * y
+                        if !y.isFinite || !nz1.isFinite || !nz2.isFinite {
+                            z1[b][c] = 0.0
+                            z2[b][c] = 0.0
+                            stateOk = false
+                            break
+                        }
+                        z1[b][c] = nz1
+                        z2[b][c] = nz2
+                        x = y
                     }
-                    z1[b][c] = nz1
-                    z2[b][c] = nz2
-                    x = y
+                    if !stateOk {
+                        x = dry
+                    }
+                    mixed = dryMix * dry + wetMix * x
                 }
-                if !stateOk {
-                    x = dry
-                }
-                if x > knee {
-                    x = knee + (1.0 - knee) * tanh((x - knee) * invOneMinusKnee)
-                } else if x < -knee {
-                    x = -knee - (1.0 - knee) * tanh((-x - knee) * invOneMinusKnee)
-                }
-                let safeX = x.isFinite ? max(-1.0, min(1.0, x)) : 0.0
-                let clamped = Int32(round(safeX * 32767.0))
+                if c == 0 { proc0 = mixed } else { proc1 = mixed }
+            }
+
+            let peak = ch == 2 ? max(abs(proc0), abs(proc1)) : abs(proc0)
+            if peak > limiterEnv {
+                limiterEnv = attCoeff * limiterEnv + (1.0 - attCoeff) * peak
+            } else {
+                limiterEnv = relCoeff * limiterEnv + (1.0 - relCoeff) * peak
+            }
+            let limGain = limiterEnv > limThresh ? (limThresh / limiterEnv) : 1.0
+
+            for c in 0..<ch {
+                let raw = (c == 0 ? proc0 : proc1) * limGain
+                let safeX = raw.isFinite ? max(-1.0, min(1.0, raw)) : 0.0
+                let clamped = Int32(safeX * 32767.0)
                 samples[n * ch + c] = Int16(max(-32768, min(32767, clamped)))
             }
         }
@@ -997,15 +1027,17 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
 
     @objc private func handleEngineConfigChange(notification: Notification) {
         updateActiveRouteName()
-        if isAudioPlaying {
-            audioControlQueue.async { [weak self] in
-                guard let self = self, self.isAudioPlaying else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isAudioPlaying else { return }
+            self.audioControlQueue.async { [weak self] in
+                guard let self = self else { return }
+                self.playbackSessionId &+= 1
+                self.playerNode.stop()
+                self.audioBufferQueueCount.reset()
+                self.isPrebufferingAudio = true
                 if !self.audioEngine.isRunning {
                     self.audioEngine.prepare()
                     try? self.audioEngine.start()
-                    if !self.playerNode.isPlaying {
-                        self.playerNode.play()
-                    }
                 }
             }
         }
@@ -1353,7 +1385,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             let btRoute = atomicBluetoothRoute
             stateLock.unlock()
 
-            let effectiveTargetMs = btRoute ? max(80, curTargetMs) : curTargetMs
+            let effectiveTargetMs = btRoute ? max(100, curTargetMs) : curTargetMs
 
             // Multi-Hop Party Relay (Daisy-Chain Forwarding) with thread-safe snapshot
             if relayActive && hopCount < 4 {
@@ -2232,14 +2264,20 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             if let bRate = (payload["opus_bitrate_kbps"] as? NSNumber)?.intValue {
                 opusBitrateKbps = String(bRate)
             }
-            if let outEng = payload["audio_output_engine"] as? String {
+            var audioSessionDirty = false
+            if let outEng = payload["audio_output_engine"] as? String, outEng != outputEngineMode {
                 outputEngineMode = outEng
+                audioSessionDirty = true
             }
             if let fx = payload["enable_audio_effects"] as? Bool {
                 enableAudioEffects = fx
             }
-            if let excl = payload["exclusive_audio_mode"] as? String {
+            if let excl = payload["exclusive_audio_mode"] as? String, excl != exclusiveAudioMode {
                 exclusiveAudioMode = excl
+                audioSessionDirty = true
+            }
+            if audioSessionDirty {
+                applyAudioSessionMode()
             }
             if let disc = payload["stop_on_headset_disconnect"] as? Bool {
                 stopOnHeadsetDisconnect = disc
@@ -2908,7 +2946,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6.0
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.1"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.2"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
         request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")

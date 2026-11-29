@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.2] - 2026-11-30
+### Fixed
+- **Android EQ & Service Thread Safety**:
+  - Rewrote `loadSavedEqIntoNative()` to read flat `AirSpeakerEQ` keys (`${ctxKey}_enabled`, `${ctxKey}_band_0..4`, `universal_apply_rx/tx`), added outbound EQ loading in `startServingInternalAudio()`, guarded all `AudioNative.native*` calls with `AudioNative.isNativeLoaded`, and fixed `startAudioTrackOutput()` prebuffer wait + thread-owned `finally` cleanup.
+  - Fixed `pushLiveEqFromSliders()` context gating in `MainActivity`, marked `ControlChannel` IP cache fields `@Volatile`, and cleaned up unused locals/imports in `InternalAudioStreamer`.
+- **Android C++ & JNI Stability**:
+  - Fixed `mEqUserEnabled` atomic race in `recomputeEqualizerForSampleRate()`, reset EQ/limiter state on `NativeAudioEngine::start()`, skipped biquad math when `wetMix <= 0.0`, and moved `engineToStop->stop()` outside `gEngineMutex` in `nativeStop()`.
+- **iOS Route Change, TX EQ & Info.plist**:
+  - Fixed `handleEngineConfigChange()` main-thread `isAudioPlaying` check and prebuffer reset, applied `applyAudioSessionMode()` on `CONFIG_SYNC`, aligned `effectiveTargetMs` BT floor to `100 ms`, upgraded `processInt16Samples()` to smooth ~12 ms crossfade + peak envelope limiter, and added `NSMicrophoneUsageDescription` + `AVKit.framework`.
+- **PC COM Thread Safety, Volume Sync, Virtual Device Dedup & Updater**:
+  - Added `_COM_LOCK` and paired `CoUninitialize()` in `win_volume.py`, eliminated double volume attenuation in `ui.py`, deduplicated `detect_virtual_devices()` by `(name_lower, max_out > 0)`, hardened `updater.py` against TarSlip symlinks/prefix bypasses with backup rollback, and aligned `install_linux.sh` with `virtual_device.py`.
+
 ## [1.3.1] - 2026-11-30
 ### Fixed
 - **Android & iOS Equalizer DSP Overhaul**:

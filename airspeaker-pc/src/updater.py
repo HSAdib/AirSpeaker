@@ -373,22 +373,26 @@ def install_downloaded_update(saved_path: str, is_win_installed: bool = False) -
         app_dir = Path.home() / ".local" / "share" / "AirSpeaker" / "app"
         if saved_path.endswith(".tar.gz"):
             staging = Path(tempfile.mkdtemp(prefix="airspeaker_upd_"))
+            backup_dir = app_dir.with_name("app.old")
+            moved_backup = False
             try:
                 with tarfile.open(saved_path, "r:gz") as tf:
                     staging_resolved = staging.resolve()
                     for member in tf.getmembers():
+                        if member.issym() or member.islnk() or member.ischr() or member.isblk() or member.isfifo():
+                            raise RuntimeError("Unsafe link or device node in update archive")
                         member_dest = (staging / member.name).resolve()
-                        if not str(member_dest).startswith(str(staging_resolved)):
+                        if not member_dest.is_relative_to(staging_resolved):
                             raise RuntimeError("Unsafe path in update archive")
                     tf.extractall(staging)
                 if not (staging / "AirSpeaker").exists():
                     raise RuntimeError("AirSpeaker binary missing in archive")
                 app_dir.parent.mkdir(parents=True, exist_ok=True)
-                backup_dir = app_dir.with_name("app.old")
                 if backup_dir.exists():
                     shutil.rmtree(backup_dir, ignore_errors=True)
                 if app_dir.exists():
                     app_dir.rename(backup_dir)
+                    moved_backup = True
                 shutil.move(str(staging), str(app_dir))
                 shutil.rmtree(backup_dir, ignore_errors=True)
                 new_bin = app_dir / "AirSpeaker"
@@ -396,6 +400,11 @@ def install_downloaded_update(saved_path: str, is_win_installed: bool = False) -
                 subprocess.Popen([str(new_bin)], start_new_session=True, env=clean_subprocess_env())
                 return True, "Update installed! Restarting AirSpeaker...", True
             except Exception as exc:
+                if moved_backup and backup_dir.exists() and not app_dir.exists():
+                    try:
+                        backup_dir.rename(app_dir)
+                    except Exception:
+                        pass
                 shutil.rmtree(staging, ignore_errors=True)
                 logger.warning("Direct Linux tarball install failed (%s); falling back to terminal updater", exc)
 

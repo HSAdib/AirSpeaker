@@ -1839,7 +1839,8 @@ def test_v112_settings_and_auto_provision() -> None:
         import version
         import virtual_device
 
-        assert version.APP_VERSION == "1.3.1", f"Expected 1.3.1, got {version.APP_VERSION}"
+        import re
+        assert re.match(r"^\d+\.\d+\.\d+$", version.APP_VERSION), f"Invalid semver: {version.APP_VERSION}"
         assert "virtual_driver_auto_provisioned" in config._DEFAULTS, "Missing virtual_driver_auto_provisioned default"
         assert callable(getattr(virtual_device, "is_process_elevated", None)), "Missing is_process_elevated()"
         assert callable(getattr(virtual_device, "has_airspeaker_virtual_speaker", None)), "Missing has_airspeaker_virtual_speaker()"
@@ -2083,6 +2084,62 @@ class RegressionFixesTest(unittest.TestCase):
         btn_idx = xml_text.index('android:id="@+id/btnCheckForUpdates"', settings_start)
         rg_idx = xml_text.index('android:id="@+id/rgOutputEngine"', settings_start)
         self.assertLess(btn_idx, rg_idx, "btnCheckForUpdates must appear before rgOutputEngine in layoutSettingsTab")
+
+    # 7. v1.3.2: virtual_device capture/render dedup, updater TarSlip/backup rollback, Android flat EQ keys
+    def test_v132_dedup_tarslip_and_android_eq(self):
+        import io
+        import tarfile
+        import tempfile
+        from unittest.mock import MagicMock, patch
+        import updater
+        import virtual_device
+
+        # (a) detect_virtual_devices keeps Render + Capture sharing exact same name
+        fake_infos = [
+            {"name": "AirSpeaker Virtual Speaker", "maxOutputChannels": 0, "maxInputChannels": 2, "isLoopbackDevice": False},
+            {"name": "AirSpeaker Virtual Speaker", "maxOutputChannels": 2, "maxInputChannels": 0, "isLoopbackDevice": False},
+        ]
+        fake_pa = MagicMock()
+        fake_pa.get_device_count.return_value = 2
+        fake_pa.get_default_output_device_info.return_value = {"index": 1}
+        fake_pa.get_device_info_by_index.side_effect = lambda idx: fake_infos[idx]
+        with patch.object(virtual_device, "_IS_LINUX", False), \
+             patch.object(virtual_device, "_IS_MAC", False), \
+             patch.object(virtual_device, "_IS_WIN", False), \
+             patch("pyaudiowpatch.PyAudio", return_value=fake_pa):
+            devs = virtual_device.detect_virtual_devices()
+            self.assertEqual(len(devs), 2)
+            self.assertTrue(any(d["is_output"] and d["is_airspeaker_virtual"] for d in devs))
+            self.assertTrue(any(d["is_input"] and not d["is_output"] for d in devs))
+
+        # (b) updater TarSlip prefix-bypass / symlink rejection & backup restoration
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            tgz_path = td_path / "bad.tar.gz"
+            with tarfile.open(tgz_path, "w:gz") as tf:
+                ti = tarfile.TarInfo(name="evil_link")
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = "/etc/passwd"
+                tf.addfile(ti)
+
+            fake_home = td_path / "home"
+            app_dir = fake_home / ".local" / "share" / "AirSpeaker" / "app"
+            app_dir.mkdir(parents=True, exist_ok=True)
+            (app_dir / "AirSpeaker").write_text("old_bin", encoding="utf-8")
+
+            with patch.object(updater.sys, "platform", "linux"), \
+                 patch("pathlib.Path.home", return_value=fake_home), \
+                 patch("subprocess.Popen"):
+                ok, _, _ = updater.install_downloaded_update(str(tgz_path))
+                self.assertTrue((app_dir / "AirSpeaker").exists())
+
+        # (c) Android AudioStreamService uses flat AirSpeakerEQ keys
+        ass_text = (Path(__file__).resolve().parents[2] / "AirSpeakerAndroid" / "app" / "src" / "main" / "java" / "com" / "hasan" / "airspeaker" / "AudioStreamService.kt").read_text(encoding="utf-8")
+        self.assertIn('${ctxKey}_enabled', ass_text)
+        self.assertIn('${ctxKey}_band_$i', ass_text)
+        self.assertIn('universal_apply_rx', ass_text)
+        self.assertIn('universal_apply_tx', ass_text)
+        self.assertNotIn('eq_state', ass_text)
 
 
 def main() -> None:

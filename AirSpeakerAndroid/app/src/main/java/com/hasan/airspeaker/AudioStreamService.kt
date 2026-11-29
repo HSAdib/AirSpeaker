@@ -160,29 +160,15 @@ class AudioStreamService : Service() {
     private fun loadSavedEqIntoNative() {
         try {
             val prefs = getSharedPreferences("AirSpeakerEQ", Context.MODE_PRIVATE)
-            val jsonStr = prefs.getString("eq_state", null) ?: return
-            val root = JSONObject(jsonStr)
-            val ctxKey = if (ControlChannel.isPartyJoinerActive) "party_join" else "player"
-            val ctxObj = root.optJSONObject("contexts")?.optJSONObject(ctxKey)
-            val univObj = root.optJSONObject("contexts")?.optJSONObject("universal")
-
-            val ctxEnabled = ctxObj?.optBoolean("enabled", false) ?: false
-            val ctxBands = ctxObj?.optJSONArray("bands")
-            val univEnabled = (univObj?.optBoolean("enabled", false) ?: false) &&
-                (univObj?.optBoolean("apply_rx", false) ?: false)
-            val univBands = univObj?.optJSONArray("bands")
-
+            val ctxKey = if (ControlChannel.isPartyJoinerActive) "party_join" else "play"
+            val ctxEnabled = prefs.getBoolean("${ctxKey}_enabled", false)
+            val univEnabled = prefs.getBoolean("universal_enabled", false) && prefs.getBoolean("universal_apply_rx", false)
             val effectiveEnabled = ctxEnabled || univEnabled
-            val effective = FloatArray(5)
-            for (i in 0 until 5) {
+            val effective = FloatArray(5) { i ->
                 var sum = 0f
-                if (ctxEnabled && ctxBands != null && i < ctxBands.length()) {
-                    sum += ctxBands.optDouble(i, 0.0).toFloat()
-                }
-                if (univEnabled && univBands != null && i < univBands.length()) {
-                    sum += univBands.optDouble(i, 0.0).toFloat()
-                }
-                effective[i] = sum.coerceIn(-12.0f, 12.0f)
+                if (ctxEnabled) sum += prefs.getFloat("${ctxKey}_band_$i", 0f)
+                if (univEnabled) sum += prefs.getFloat("universal_band_$i", 0f)
+                sum.coerceIn(-12.0f, 12.0f)
             }
             AudioNative.safeSetEqBands(effectiveEnabled, effective)
         } catch (e: Exception) {
@@ -190,9 +176,30 @@ class AudioStreamService : Service() {
         }
     }
 
+    private fun loadSavedOutboundEq() {
+        try {
+            val prefs = getSharedPreferences("AirSpeakerEQ", Context.MODE_PRIVATE)
+            val ctxKey = if (ControlChannel.isHostingOrExtendingParty) "party_host" else "serve"
+            val ctxEnabled = prefs.getBoolean("${ctxKey}_enabled", false)
+            val univEnabled = prefs.getBoolean("universal_enabled", false) && prefs.getBoolean("universal_apply_tx", false)
+            val effectiveEnabled = ctxEnabled || univEnabled
+            val effective = FloatArray(5) { i ->
+                var sum = 0f
+                if (ctxEnabled) sum += prefs.getFloat("${ctxKey}_band_$i", 0f)
+                if (univEnabled) sum += prefs.getFloat("universal_band_$i", 0f)
+                sum.coerceIn(-12.0f, 12.0f)
+            }
+            InternalAudioStreamer.setOutboundEq(effectiveEnabled, effective)
+        } catch (e: Exception) {
+            Log.w(TAG, "loadSavedOutboundEq skipped: ${e.message}")
+        }
+    }
+
     private fun applyEffectiveMuteAndGain() {
         val effectiveMute = userMuted || pausedByHeadset || pausedByFocus
-        AudioNative.nativeSetMuted(effectiveMute)
+        if (AudioNative.isNativeLoaded) {
+            AudioNative.nativeSetMuted(effectiveMute)
+        }
     }
 
     private var lastReportedBtRoute: Boolean? = null
@@ -279,20 +286,12 @@ class AudioStreamService : Service() {
                     val shortBuf = ShortArray(framesPerBlock * 2)
                     var consecutiveErrors = 0
                     var needsFadeIn = true
-                    // Wait briefly for initial buffered audio so track.write doesn't drain empty ring buffer
+                    // Wait for ring buffer or RX packets before pulling PCM to avoid inflating startup underruns
                     var preWait = 0
                     while (audioTrackRunning && isStreaming && preWait < 20) {
-                        val peek = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
-                        if (peek > 0) {
-                            // Apply 3 ms fade-in ramp (144 frames @ 48 kHz)
-                            val rampFrames = minOf(peek, 144)
-                            for (f in 0 until rampFrames) {
-                                val g = f.toFloat() / rampFrames.toFloat()
-                                shortBuf[f * 2] = (shortBuf[f * 2] * g).toInt().toShort()
-                                shortBuf[f * 2 + 1] = (shortBuf[f * 2 + 1] * g).toInt().toShort()
-                            }
-                            needsFadeIn = false
-                            track.write(shortBuf, 0, peek * 2, AudioTrack.WRITE_BLOCKING)
+                        val adv = AudioNative.getAdvancedStats()
+                        val st = AudioNative.getStats()
+                        if (adv.pcmRingAvailableFrames >= framesPerBlock || st.rxPps > 0) {
                             break
                         }
                         preWait++
@@ -363,7 +362,9 @@ class AudioStreamService : Service() {
                         if (audioTrackInstance === track) {
                             audioTrackInstance = null
                         }
-                        audioTrackRunning = false
+                        if (audioTrackThread === Thread.currentThread()) {
+                            audioTrackRunning = false
+                        }
                     }
                     try { track?.pause() } catch (_: Exception) {}
                     try { track?.flush() } catch (_: Exception) {}
@@ -405,8 +406,10 @@ class AudioStreamService : Service() {
         audioOutputEngine = engineName
         enableAudioEffects = fxEnabled
         val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-        AudioNative.nativeSetLowLatencyMode(lowLatency)
-        AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+        if (AudioNative.isNativeLoaded) {
+            AudioNative.nativeSetLowLatencyMode(lowLatency)
+            AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+        }
         syncBluetoothRouteToNative(force = true)
     }
 
@@ -454,23 +457,27 @@ class AudioStreamService : Service() {
             Log.i(TAG, "Audio route sync: bluetooth=$btConnected wantAudioTrack=$wantAudioTrack streaming=$isStreaming (force=$force, routeChanged=$routeChanged, backendMismatch=$backendMismatch)")
             if (isStreaming) {
                 if (wantAudioTrack) {
-                    AudioNative.nativeSetUseExternalOutput(true)
+                    if (AudioNative.isNativeLoaded) AudioNative.nativeSetUseExternalOutput(true)
                     if (routeChanged && audioTrackRunning) {
                         stopAudioTrackOutput()
                     }
                     if (routeChanged || backendMismatch || force) {
-                        AudioNative.nativeOnAudioRouteChanged(btConnected)
+                        if (AudioNative.isNativeLoaded) AudioNative.nativeOnAudioRouteChanged(btConnected)
                     }
                     startAudioTrackOutput()
                 } else {
                     stopAudioTrackOutput()
-                    AudioNative.nativeOnAudioRouteChanged(false)
-                    AudioNative.nativeSetUseExternalOutput(false)
+                    if (AudioNative.isNativeLoaded) {
+                        AudioNative.nativeOnAudioRouteChanged(false)
+                        AudioNative.nativeSetUseExternalOutput(false)
+                    }
                 }
                 updateAudioEffects()
             } else {
-                AudioNative.nativeSetUseExternalOutput(wantAudioTrack)
-                AudioNative.nativeOnAudioRouteChanged(btConnected)
+                if (AudioNative.isNativeLoaded) {
+                    AudioNative.nativeSetUseExternalOutput(wantAudioTrack)
+                    AudioNative.nativeOnAudioRouteChanged(btConnected)
+                }
             }
             notifyStateChanged()
         }
@@ -678,8 +685,10 @@ class AudioStreamService : Service() {
         acquireLocks()
 
         val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-        AudioNative.nativeSetLowLatencyMode(lowLatency)
-        AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+        if (AudioNative.isNativeLoaded) {
+            AudioNative.nativeSetLowLatencyMode(lowLatency)
+            AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+        }
         AudioNative.nativeSetUseExternalOutput(needTrack)
         AudioNative.nativeOnAudioRouteChanged(btConnected)
 
@@ -718,7 +727,7 @@ class AudioStreamService : Service() {
         stopAudioTrackOutput()
         updateAudioEffects()
 
-        AudioNative.nativeStop()
+        if (AudioNative.isNativeLoaded) AudioNative.nativeStop()
         releaseAudioFocus()
         if (!isServing) {
             releaseLocks()
@@ -751,7 +760,7 @@ class AudioStreamService : Service() {
         }
         val ip = targetIp?.takeIf { it.isNotBlank() }
             ?: activeControlChannel?.getActivePcIp()
-            ?: AudioNative.nativeGetSenderIp()
+            ?: (if (AudioNative.isNativeLoaded) AudioNative.nativeGetSenderIp() else "")
             ?: "255.255.255.255"
 
         isServing = true
@@ -798,6 +807,7 @@ class AudioStreamService : Service() {
             internalAudioStreamerInstance = internalStreamer
         }
 
+        loadSavedOutboundEq()
         val ok = internalStreamer!!.start(projection, ip, targetPort)
         if (!ok) {
             Log.e(TAG, "InternalAudioStreamer failed to start")
@@ -872,7 +882,7 @@ class AudioStreamService : Service() {
         serviceHandler.post {
             ControlChannel.sendPartyLeaveAnnouncement(activeControlChannel?.getActivePcIp().orEmpty())
             ControlChannel.isPartyJoinerActive = false
-            AudioNative.nativeSetPartyRelay(false)
+            if (AudioNative.isNativeLoaded) AudioNative.nativeSetPartyRelay(false)
             ControlChannel.isHostingOrExtendingParty = false
             ControlChannel.isExtendingParty = false
             stopAudioPlayer()
@@ -994,8 +1004,10 @@ class AudioStreamService : Service() {
                     updateOutputEngineLive(newEng, newFx)
                 } else {
                     val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-                    AudioNative.nativeSetLowLatencyMode(lowLatency)
-                    AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+                    if (AudioNative.isNativeLoaded) {
+                        AudioNative.nativeSetLowLatencyMode(lowLatency)
+                        AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+                    }
                 }
                 updateAudioEffects()
                 serviceHandler.postDelayed({ updateAudioEffects() }, 280L)
@@ -1008,7 +1020,7 @@ class AudioStreamService : Service() {
     private fun updateAudioEffects() {
         if (enableAudioEffects && isStreaming) {
             val trackSessionId = synchronized(audioTrackLock) { audioTrackInstance?.audioSessionId ?: 0 }
-            val sessionId = if (audioTrackRunning && trackSessionId > 0) trackSessionId else AudioNative.nativeGetAudioSessionId()
+            val sessionId = if (audioTrackRunning && trackSessionId > 0) trackSessionId else (if (AudioNative.isNativeLoaded) AudioNative.nativeGetAudioSessionId() else 0)
             if (sessionId > 0 && sessionId != lastAttachedSessionId) {
                 if (lastAttachedSessionId > 0) {
                     sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
@@ -1092,12 +1104,12 @@ class AudioStreamService : Service() {
                             }
                             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                                 if (exclusiveAudioMode == "EXCLUSIVE") {
-                                    AudioNative.nativeSetVolumeGain(savedVolumeGain * 0.25f)
+                                    if (AudioNative.isNativeLoaded) AudioNative.nativeSetVolumeGain(savedVolumeGain * 0.25f)
                                 }
                             }
                             AudioManager.AUDIOFOCUS_GAIN -> {
                                 pausedByFocus = false
-                                AudioNative.nativeSetVolumeGain(savedVolumeGain)
+                                if (AudioNative.isNativeLoaded) AudioNative.nativeSetVolumeGain(savedVolumeGain)
                                 applyEffectiveMuteAndGain()
                             }
                         }

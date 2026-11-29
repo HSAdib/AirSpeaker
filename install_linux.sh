@@ -219,10 +219,17 @@ fi
 echo "=========================================================="
 # 8. Auto-provision PipeWire/PulseAudio AirSpeaker Virtual Speaker
 if command -v pactl >/dev/null 2>&1; then
-    if ! pactl list short modules 2>/dev/null | grep -q "sink_name=AirSpeaker_Sink"; then
-        pactl load-module module-null-sink \
+    if ! pactl list short sinks 2>/dev/null | grep -qi "AirSpeaker_Sink" && ! pactl list short modules 2>/dev/null | grep -q "sink_name=AirSpeaker_Sink"; then
+        MOD_ID=$(pactl load-module module-null-sink \
             sink_name=AirSpeaker_Sink \
-            sink_properties='device.description="AirSpeaker Virtual Speaker"' >/dev/null 2>&1 || true
+            rate=48000 \
+            channels=2 \
+            sink_properties='device.description="AirSpeaker Virtual Speaker"' 2>/dev/null || true)
+        if [[ "$MOD_ID" =~ ^[0-9]+$ ]]; then
+            MOD_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/AirSpeaker"
+            mkdir -p "$MOD_DIR"
+            printf '%s' "$MOD_ID" > "$MOD_DIR/linux_sink_module_id"
+        fi
     fi
 fi
 

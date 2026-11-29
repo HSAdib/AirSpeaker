@@ -99,7 +99,8 @@ def _run_elevated_ps1(script_path: Path, timeout: int = 180) -> subprocess.Compl
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(script_path)],
             capture_output=True, text=True, timeout=timeout,
         )
-    inner_cmd = f"& '{script_path}'"
+    safe_script = str(script_path).replace("'", "''")
+    inner_cmd = f"& '{safe_script}'"
     inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
     outer_cmd = (
         "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait "
@@ -136,7 +137,7 @@ def setup_macos_virtual_audio() -> Tuple[bool, str]:
     pkg_url = "https://existential.audio/downloads/BlackHole2ch-0.6.0.pkg"
     pkg_path = Path("/tmp/BlackHole2ch.pkg")
     try:
-        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.3.1"})
+        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.3.2"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             pkg_path.write_bytes(resp.read())
         subprocess.Popen(["open", str(pkg_path)])
@@ -300,12 +301,13 @@ def detect_virtual_devices() -> List[Dict[str, Any]]:
                         continue
                     name = info.get("name", "").strip()
                     name_lower = name.lower()
-                    if not name or name_lower in seen_names:
+                    dedup_key = (name_lower, max_out > 0)
+                    if not name or dedup_key in seen_names:
                         continue
                     is_virt = any(kw in name_lower for kw in _VIRTUAL_KEYWORDS)
                     is_as = is_airspeaker_virtual_name(name) and max_out > 0
                     if is_virt:
-                        seen_names.add(name_lower)
+                        seen_names.add(dedup_key)
                     results.append({
                         "index": i,
                         "name": name,
@@ -472,7 +474,8 @@ Restart-Service -Name "Audiosrv" -Force
         app_dir.mkdir(parents=True, exist_ok=True)
         script_path = app_dir / "airspeaker_rename_device.ps1"
         script_path.write_text(ps_content, encoding="utf-8")
-        inner_cmd = f"& '{script_path}'"
+        safe_script = str(script_path).replace("'", "''")
+        inner_cmd = f"& '{safe_script}'"
         inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
         outer_cmd = f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
         outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
@@ -543,7 +546,7 @@ def _discover_vbcable_download_urls() -> List[str]:
         req = urllib.request.Request(
             VBCABLE_PAGE_URL,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.3.1",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.3.2",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
         )
@@ -577,7 +580,7 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.3.1",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.3.2",
                     "Referer": VBCABLE_PAGE_URL,
                 },
             )
@@ -816,7 +819,6 @@ def remove_airspeaker_virtual_device(cfg: Optional[Dict[str, Any]] = None) -> Tu
         return False, "Virtual driver uninstaller not found in %APPDATA%\\AirSpeaker\\virtual_driver."
 
     try:
-        import base64
         ps_content = f'''$ErrorActionPreference = "SilentlyContinue"
 Start-Process -FilePath "{installer_exe}" -ArgumentList "-u","-h" -WorkingDirectory "{target_dir}" -Wait
 Restart-Service -Name "Audiosrv" -Force

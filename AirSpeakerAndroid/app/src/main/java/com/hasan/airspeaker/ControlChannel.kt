@@ -939,8 +939,8 @@ class ControlChannel(
                    lower.startsWith("p2p")
         }
 
-        private var cachedLocalIps: List<String> = emptyList()
-        private var lastIpCacheTimeMs: Long = 0L
+        @Volatile private var cachedLocalIps: List<String> = emptyList()
+        @Volatile private var lastIpCacheTimeMs: Long = 0L
 
         fun getLocalIpv4Addresses(): List<String> {
             val now = android.os.SystemClock.elapsedRealtime()

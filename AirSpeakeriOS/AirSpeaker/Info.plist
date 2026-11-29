@@ -19,7 +19,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.3.1</string>
+	<string>1.3.2</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -28,8 +28,14 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>AirSpeaker uses the camera to scan Party Host QR codes for instant connection.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AirSpeaker uses microphone permission when full-duplex audio routing is active.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>AirSpeaker needs photo library access to scan saved QR code images.</string>
 	<key>NSLocalNetworkUsageDescription</key>

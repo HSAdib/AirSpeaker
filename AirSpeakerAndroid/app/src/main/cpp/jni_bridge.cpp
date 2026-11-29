@@ -52,11 +52,10 @@ Java_com_hasan_airspeaker_AudioNative_nativeStop(JNIEnv* /*env*/, jobject /*thiz
     {
         std::lock_guard<std::mutex> lock(gEngineMutex);
         engineToStop = std::move(gAudioEngine);
-        if (engineToStop) {
-            engineToStop->stop();
-        }
     }
-    // Destruction occurs here only after all in-flight local shared_ptr holders exit.
+    if (engineToStop) {
+        engineToStop->stop();
+    }
     engineToStop.reset();
 }
 

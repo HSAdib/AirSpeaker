@@ -2846,14 +2846,16 @@ class AirSpeakerApp:
             self.conn_vol_pct_label.config(text=pct_text)
 
         muted = self.muted_var.get()
+        sync_os = bool(getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get())
+        rx_gain = max(1.0, gain) if sync_os else gain
         if self._udp_sender:
             self._udp_sender.set_routing_and_gain(True, gain, muted)
         if self._phone_receiver:
-            self._phone_receiver.set_volume_gain(gain)
+            self._phone_receiver.set_volume_gain(rx_gain)
         if self._party_join_receiver:
-            self._party_join_receiver.set_volume_gain(gain)
+            self._party_join_receiver.set_volume_gain(rx_gain)
 
-        if getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get():
+        if sync_os:
             os_target = min(1.0, max(0.0, gain))
             self._set_os_volume_async(os_target, muted)
             self._last_os_vol = os_target
@@ -3812,6 +3814,10 @@ class AirSpeakerApp:
                 self.mute_btn.config(bg=ERROR_BG if os_mute else INPUT_BG, text="MUTED" if os_mute else "MUTE")
                 if hasattr(self, "conn_mute_icon_btn"):
                     self.conn_mute_icon_btn.config(text="🔇" if os_mute else "🔊")
+                if self._phone_receiver:
+                    self._phone_receiver.set_volume_gain(1.0)
+                if self._party_join_receiver:
+                    self._party_join_receiver.set_volume_gain(1.0)
             finally:
                 self._suppress_sync = False
             self._on_local_setting_changed()

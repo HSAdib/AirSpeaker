@@ -744,10 +744,11 @@ class MainActivity : AppCompatActivity() {
             val univApplyRx = prefs.getBoolean("universal_apply_rx", false)
             val univBands = FloatArray(5) { i -> prefs.getFloat("universal_band_$i", 0f) }
 
-            if (contextKey == "play" || contextKey == "party_join" || contextKey == "universal") {
-                val isRxCtx = (contextKey == "play" || contextKey == "party_join")
-                val rxBands = if (isRxCtx) liveBands else FloatArray(5) { i -> prefs.getFloat("${if (isPartyJoinedActive) "party_join" else "play"}_band_$i", 0f) }
-                val rxEn = if (isRxCtx) liveEnabled else prefs.getBoolean("${if (isPartyJoinedActive) "party_join" else "play"}_enabled", false)
+            val activeRxCtx = if (isPartyJoinedActive) "party_join" else "play"
+            if (contextKey == activeRxCtx || contextKey == "universal") {
+                val isRxCtx = (contextKey == activeRxCtx)
+                val rxBands = if (isRxCtx) liveBands else FloatArray(5) { i -> prefs.getFloat("${activeRxCtx}_band_$i", 0f) }
+                val rxEn = if (isRxCtx) liveEnabled else prefs.getBoolean("${activeRxCtx}_enabled", false)
                 val uBands = if (contextKey == "universal") liveBands else univBands
                 val uEn = if (contextKey == "universal") liveEnabled else univEnabled
                 val uRx = if (contextKey == "universal") (cbDlgUnivRx?.isChecked ?: univApplyRx) else univApplyRx
@@ -756,10 +757,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 AudioNative.safeSetEqBands(rxEn || (uEn && uRx), effRx)
             }
-            if (contextKey == "serve" || contextKey == "party_host" || contextKey == "universal") {
-                val isTxCtx = (contextKey == "serve" || contextKey == "party_host")
-                val txBands = if (isTxCtx) liveBands else FloatArray(5) { i -> prefs.getFloat("${if (isPartyHostBroadcastActive) "party_host" else "serve"}_band_$i", 0f) }
-                val txEn = if (isTxCtx) liveEnabled else prefs.getBoolean("${if (isPartyHostBroadcastActive) "party_host" else "serve"}_enabled", false)
+            val activeTxCtx = if (isPartyHostBroadcastActive) "party_host" else "serve"
+            if (contextKey == activeTxCtx || contextKey == "universal") {
+                val isTxCtx = (contextKey == activeTxCtx)
+                val txBands = if (isTxCtx) liveBands else FloatArray(5) { i -> prefs.getFloat("${activeTxCtx}_band_$i", 0f) }
+                val txEn = if (isTxCtx) liveEnabled else prefs.getBoolean("${activeTxCtx}_enabled", false)
                 val uBands = if (contextKey == "universal") liveBands else univBands
                 val uEn = if (contextKey == "universal") liveEnabled else univEnabled
                 val uTx = if (contextKey == "universal") (cbDlgUnivTx?.isChecked ?: univApplyTx) else univApplyTx

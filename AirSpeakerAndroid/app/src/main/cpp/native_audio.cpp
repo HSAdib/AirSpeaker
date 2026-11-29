@@ -80,6 +80,10 @@ bool NativeAudioEngine::start(int audio_port, bool useExternalOutput) {
              static_cast<int>(mBluetoothRouteActive.load(std::memory_order_acquire)));
     }
 
+    mAudioEqMix = 0.0;
+    mLimiterEnv = 0.0;
+    mAudioEqPreamp = 1.0;
+    mEqResetPending.store(false, std::memory_order_relaxed);
     mJitterBuffer.start();
     mIsRunning.store(true, std::memory_order_release);
 
@@ -398,28 +402,31 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
                 double proc[2] = {0.0, 0.0};
                 for (int ch = 0; ch < 2; ++ch) {
                     const double dry = output[n * 2 + ch] / 32768.0;
-                    double x = dry * mAudioEqPreamp;
-                    bool stateOk = true;
-                    for (int b = 0; b < 5; ++b) {
-                        const auto& c = mAudioEqCoeffs[b];
-                        if (!c.active) continue;
-                        double y = c.b0 * x + mEqZ1[b][ch];
-                        double nz1 = c.b1 * x - c.a1 * y + mEqZ2[b][ch];
-                        double nz2 = c.b2 * x - c.a2 * y;
-                        if (!std::isfinite(y) || !std::isfinite(nz1) || !std::isfinite(nz2)) {
-                            mEqZ1[b][ch] = 0.0;
-                            mEqZ2[b][ch] = 0.0;
-                            stateOk = false;
-                            break;
+                    double mixed = dry;
+                    if (wetMix > 0.0) {
+                        double x = dry * mAudioEqPreamp;
+                        bool stateOk = true;
+                        for (int b = 0; b < 5; ++b) {
+                            const auto& c = mAudioEqCoeffs[b];
+                            if (!c.active) continue;
+                            double y = c.b0 * x + mEqZ1[b][ch];
+                            double nz1 = c.b1 * x - c.a1 * y + mEqZ2[b][ch];
+                            double nz2 = c.b2 * x - c.a2 * y;
+                            if (!std::isfinite(y) || !std::isfinite(nz1) || !std::isfinite(nz2)) {
+                                mEqZ1[b][ch] = 0.0;
+                                mEqZ2[b][ch] = 0.0;
+                                stateOk = false;
+                                break;
+                            }
+                            mEqZ1[b][ch] = nz1;
+                            mEqZ2[b][ch] = nz2;
+                            x = y;
                         }
-                        mEqZ1[b][ch] = nz1;
-                        mEqZ2[b][ch] = nz2;
-                        x = y;
+                        if (!stateOk) {
+                            x = dry;
+                        }
+                        mixed = dryMix * dry + wetMix * x;
                     }
-                    if (!stateOk) {
-                        x = dry;
-                    }
-                    double mixed = dryMix * dry + wetMix * x;
                     if (applyGain) {
                         mixed *= dGain;
                     }
@@ -696,7 +703,7 @@ void NativeAudioEngine::recomputeEqualizerForSampleRate(int32_t sampleRate) {
     float b2 = mEqGainsDb[2].load(std::memory_order_relaxed);
     float b3 = mEqGainsDb[3].load(std::memory_order_relaxed);
     float b4 = mEqGainsDb[4].load(std::memory_order_relaxed);
-    bool en = mEqStagingEnabled;
+    bool en = mEqUserEnabled.load(std::memory_order_relaxed);
     if (en) {
         mStreamSampleRate.store(sampleRate > 0 ? sampleRate : 48000, std::memory_order_relaxed);
         setEqualizerBands(true, b0, b1, b2, b3, b4);
@@ -704,6 +711,7 @@ void NativeAudioEngine::recomputeEqualizerForSampleRate(int32_t sampleRate) {
 }
 
 void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, float b2, float b3, float b4) {
+    mEqUserEnabled.store(enabled, std::memory_order_relaxed);
     auto sanitize = [](float v) -> float {
         return std::isfinite(v) ? std::clamp(v, -12.0f, 12.0f) : 0.0f;
     };

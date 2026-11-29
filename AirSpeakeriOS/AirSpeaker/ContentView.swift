@@ -426,7 +426,11 @@ struct PlayerStudioTab: View {
                 // Main Action Button
                 Button(action: {
                     if engine.isAudioPlaying {
-                        engine.stopSpeakerPlayer()
+                        if engine.isPartyJoined {
+                            engine.leaveParty()
+                        } else {
+                            engine.stopSpeakerPlayer()
+                        }
                     } else {
                         let manual = pcIpInput.trimmingCharacters(in: .whitespacesAndNewlines)
                         engine.startSpeakerPlayer(manualHost: manual)
@@ -1302,7 +1306,7 @@ struct SettingsStudioTab: View {
     @State private var showInstallShareSheet: Bool = false
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.2"
     }
 
     var body: some View {

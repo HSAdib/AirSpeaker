@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import clean_subprocess_env
@@ -52,6 +53,7 @@ IID_IAudioEndpointVolume = GUID(
     0x5CDF2C82, 0x841E, 0x4546, 0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A
 )
 
+_COM_LOCK = threading.Lock()
 _CACHED_ENUM: Optional[c_void_p] = None
 _CACHED_DEV: Optional[c_void_p] = None
 _CACHED_EP_VOL: Optional[c_void_p] = None
@@ -69,12 +71,17 @@ def _release_com_ptrs(*ptrs: Optional[c_void_p]) -> None:
                 pass
 
 
-def _reset_cached_endpoint() -> None:
+def _reset_cached_endpoint_unlocked() -> None:
     global _CACHED_ENUM, _CACHED_DEV, _CACHED_EP_VOL
     _release_com_ptrs(_CACHED_EP_VOL, _CACHED_DEV, _CACHED_ENUM)
     _CACHED_EP_VOL = None
     _CACHED_DEV = None
     _CACHED_ENUM = None
+
+
+def _reset_cached_endpoint() -> None:
+    with _COM_LOCK:
+        _reset_cached_endpoint_unlocked()
 
 
 def _get_cached_endpoint_volume() -> Optional[c_void_p]:
@@ -88,7 +95,7 @@ def _get_cached_endpoint_volume() -> Optional[c_void_p]:
     if _CACHED_EP_VOL and _CACHED_EP_VOL.value and (now - _LAST_ENDPOINT_CHECK) < 3.0:
         return _CACHED_EP_VOL
 
-    _reset_cached_endpoint()
+    _reset_cached_endpoint_unlocked()
     _LAST_ENDPOINT_CHECK = now
 
     try:
@@ -146,25 +153,26 @@ def get_system_volume_and_mute() -> Optional[Tuple[float, bool]]:
     from the Windows Sound Bar or Linux PipeWire/PulseAudio default sink.
     """
     if _IS_WIN:
-        ep_p = _get_cached_endpoint_volume()
-        if not ep_p:
-            return None
-        try:
-            vt = ctypes.cast(ep_p, POINTER(POINTER(c_void_p))).contents
-            get_vol_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_float))(vt[9])
-            get_mute_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_int))(vt[15])
+        with _COM_LOCK:
+            ep_p = _get_cached_endpoint_volume()
+            if not ep_p:
+                return None
+            try:
+                vt = ctypes.cast(ep_p, POINTER(POINTER(c_void_p))).contents
+                get_vol_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_float))(vt[9])
+                get_mute_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_int))(vt[15])
 
-            vol = c_float(1.0)
-            muted = c_int(0)
-            hr1 = get_vol_fn(ep_p, byref(vol))
-            hr2 = get_mute_fn(ep_p, byref(muted))
-            if hr1 == 0 and hr2 == 0:
-                return float(vol.value), bool(muted.value)
-            _reset_cached_endpoint()
-            return None
-        except Exception:
-            _reset_cached_endpoint()
-            return None
+                vol = c_float(1.0)
+                muted = c_int(0)
+                hr1 = get_vol_fn(ep_p, byref(vol))
+                hr2 = get_mute_fn(ep_p, byref(muted))
+                if hr1 == 0 and hr2 == 0:
+                    return float(vol.value), bool(muted.value)
+                _reset_cached_endpoint_unlocked()
+                return None
+            except Exception:
+                _reset_cached_endpoint_unlocked()
+                return None
 
     if _IS_LINUX and shutil.which("pactl"):
         try:
@@ -219,25 +227,26 @@ def set_system_volume_and_mute(volume_scalar: float, muted: Optional[bool] = Non
     Set the OS master volume (0.0 to 1.0 on Windows, 0% to 200% on Linux) and mute state.
     """
     if _IS_WIN:
-        ep_p = _get_cached_endpoint_volume()
-        if not ep_p:
-            return False
-        try:
-            vt = ctypes.cast(ep_p, POINTER(POINTER(c_void_p))).contents
-            set_vol_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, c_float, c_void_p)(vt[7])
-            set_mute_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, c_int, c_void_p)(vt[14])
-
-            clamped = max(0.0, min(1.0, float(volume_scalar)))
-            hr = set_vol_fn(ep_p, c_float(clamped), None)
-            if muted is not None:
-                set_mute_fn(ep_p, c_int(1 if muted else 0), None)
-            if hr != 0:
-                _reset_cached_endpoint()
+        with _COM_LOCK:
+            ep_p = _get_cached_endpoint_volume()
+            if not ep_p:
                 return False
-            return True
-        except Exception:
-            _reset_cached_endpoint()
-            return False
+            try:
+                vt = ctypes.cast(ep_p, POINTER(POINTER(c_void_p))).contents
+                set_vol_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, c_float, c_void_p)(vt[7])
+                set_mute_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, c_int, c_void_p)(vt[14])
+
+                clamped = max(0.0, min(1.0, float(volume_scalar)))
+                hr = set_vol_fn(ep_p, c_float(clamped), None)
+                if muted is not None:
+                    set_mute_fn(ep_p, c_int(1 if muted else 0), None)
+                if hr != 0:
+                    _reset_cached_endpoint_unlocked()
+                    return False
+                return True
+            except Exception:
+                _reset_cached_endpoint_unlocked()
+                return False
 
     if _IS_LINUX and shutil.which("pactl"):
         try:
@@ -380,11 +389,13 @@ def list_windows_render_endpoints() -> List[Dict[str, Any]]:
     enumerator = c_void_p()
     collection = c_void_p()
     results: List[Dict[str, Any]] = []
+    co_inited = False
 
     try:
         ole32.CoInitializeEx.argtypes = [c_void_p, c_uint]
         ole32.CoInitializeEx.restype = HRESULT
-        ole32.CoInitializeEx(None, 2)
+        co_hr = ole32.CoInitializeEx(None, 2)
+        co_inited = co_hr in (0, 1)
 
         ole32.CoCreateInstance.argtypes = [
             POINTER(GUID), c_void_p, c_uint, POINTER(GUID), POINTER(c_void_p)
@@ -467,6 +478,11 @@ def list_windows_render_endpoints() -> List[Dict[str, Any]]:
         return []
     finally:
         _release_com_ptrs(collection, enumerator)
+        if co_inited:
+            try:
+                ole32.CoUninitialize()
+            except Exception:
+                pass
 
 
 def set_default_output_device(device_id: str) -> bool:
@@ -479,10 +495,12 @@ def set_default_output_device(device_id: str) -> bool:
 
     ole32 = ctypes.windll.ole32
     policy_cfg = c_void_p()
+    co_inited = False
     try:
         ole32.CoInitializeEx.argtypes = [c_void_p, c_uint]
         ole32.CoInitializeEx.restype = HRESULT
-        ole32.CoInitializeEx(None, 2)
+        co_hr = ole32.CoInitializeEx(None, 2)
+        co_inited = co_hr in (0, 1)
 
         ole32.CoCreateInstance.argtypes = [
             POINTER(GUID), c_void_p, c_uint, POINTER(GUID), POINTER(c_void_p)
@@ -524,6 +542,11 @@ def set_default_output_device(device_id: str) -> bool:
         return False
     finally:
         _release_com_ptrs(policy_cfg)
+        if co_inited:
+            try:
+                ole32.CoUninitialize()
+            except Exception:
+                pass
 
 
 def _fourcc(code: str) -> int:

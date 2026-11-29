@@ -133,6 +133,7 @@ private:
     std::mutex mEqWriteMutex;
     std::atomic<uint64_t> mEqSeq{0};
     std::atomic<bool> mEqResetPending{false};
+    std::atomic<bool> mEqUserEnabled{false};
     bool mEqStagingEnabled{false};
     double mEqStagingPreamp{1.0};
     EqBandCoeffs mEqStagingCoeffs[5];
