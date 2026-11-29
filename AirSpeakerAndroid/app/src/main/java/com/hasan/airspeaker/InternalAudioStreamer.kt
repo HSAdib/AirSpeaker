@@ -48,15 +48,18 @@ class InternalAudioStreamer {
         const val CODEC_PCM16 = 0
 
         data class EqCoeffs(val b0: Double, val b1: Double, val b2: Double, val a1: Double, val a2: Double, val active: Boolean)
-        data class EqSnapshot(val enabled: Boolean, val coeffs: Array<EqCoeffs>)
+        data class EqSnapshot(val enabled: Boolean, val preamp: Double, val coeffs: Array<EqCoeffs>)
 
-        @Volatile var eqSnapshot = EqSnapshot(false, Array(5) { EqCoeffs(1.0, 0.0, 0.0, 0.0, 0.0, false) })
+        @Volatile var eqSnapshot = EqSnapshot(false, 1.0, Array(5) { EqCoeffs(1.0, 0.0, 0.0, 0.0, 0.0, false) })
 
         fun setOutboundEq(enabled: Boolean, gains: FloatArray) {
             val copy = FloatArray(5)
+            var maxPosDb = 0.0f
             for (i in 0 until minOf(5, gains.size)) {
                 val raw = gains[i]
-                copy[i] = if (raw.isFinite()) raw.coerceIn(-12.0f, 12.0f) else 0.0f
+                val v = if (raw.isFinite()) raw.coerceIn(-12.0f, 12.0f) else 0.0f
+                copy[i] = v
+                if (v > maxPosDb) maxPosDb = v
             }
 
             val freqs = doubleArrayOf(60.0, 230.0, 910.0, 3600.0, 14000.0)
@@ -83,12 +86,15 @@ class InternalAudioStreamer {
                 }
             }
             val nowActive = enabled && newCoeffs.any { it.active }
-            eqSnapshot = EqSnapshot(nowActive, newCoeffs)
+            val preamp = if (nowActive && maxPosDb > 0.05f) 10.0.pow(-0.75 * maxPosDb.toDouble() / 20.0) else 1.0
+            eqSnapshot = EqSnapshot(nowActive, preamp, newCoeffs)
         }
     }
 
     private val z1 = Array(5) { DoubleArray(2) }
     private val z2 = Array(5) { DoubleArray(2) }
+    private var eqMix = 0.0
+    private var limiterEnv = 0.0
 
     private val isRunning = AtomicBoolean(false)
     private var workerThread: Thread? = null
@@ -264,33 +270,30 @@ class InternalAudioStreamer {
                 peakLevel.set(maxSample.toFloat() / 32768.0f)
 
                 val snap = eqSnapshot
-                if (snap.enabled != prevEqEnabled) {
-                    for (b in 0 until 5) {
-                        z1[b][0] = 0.0; z1[b][1] = 0.0
-                        z2[b][0] = 0.0; z2[b][1] = 0.0
-                        prevBandActive[b] = snap.coeffs[b].active
-                    }
-                    prevEqEnabled = snap.enabled
-                } else if (snap.enabled) {
-                    for (b in 0 until 5) {
-                        val act = snap.coeffs[b].active
-                        if (act != prevBandActive[b]) {
-                            z1[b][0] = 0.0; z1[b][1] = 0.0
-                            z2[b][0] = 0.0; z2[b][1] = 0.0
-                            prevBandActive[b] = act
-                        }
-                    }
-                }
-
-                if (snap.enabled) {
+                val mixTarget = if (snap.enabled) 1.0 else 0.0
+                if (snap.enabled || eqMix > 0.0001) {
                     val coeffs = snap.coeffs
-                    val knee = 0.85
-                    val invOneMinusKnee = 1.0 / (1.0 - knee)
+                    val preamp = snap.preamp
+                    val sr = SAMPLE_RATE.toDouble()
+                    val mixStep = 1.0 / (0.012 * sr)
+                    val attCoeff = kotlin.math.exp(-1.0 / (0.001 * sr))
+                    val relCoeff = kotlin.math.exp(-1.0 / (0.100 * sr))
+                    val limThresh = 0.96
                     val numFrames = totalSamples / 2
                     for (n in 0 until numFrames) {
+                        if (eqMix < mixTarget) {
+                            eqMix = minOf(mixTarget, eqMix + mixStep)
+                        } else if (eqMix > mixTarget) {
+                            eqMix = maxOf(mixTarget, eqMix - mixStep)
+                        }
+                        val wetMix = eqMix
+                        val dryMix = 1.0 - wetMix
+
+                        var proc0 = 0.0
+                        var proc1 = 0.0
                         for (ch in 0 until 2) {
                             val dry = shortBuf[n * 2 + ch].toDouble() / 32768.0
-                            var x = dry
+                            var x = dry * preamp
                             var stateOk = true
                             for (b in 0 until 5) {
                                 val c = coeffs[b]
@@ -311,16 +314,23 @@ class InternalAudioStreamer {
                             if (!stateOk) {
                                 x = dry
                             }
-                            if (x > knee) {
-                                x = knee + (1.0 - knee) * tanh((x - knee) * invOneMinusKnee)
-                            } else if (x < -knee) {
-                                x = -knee - (1.0 - knee) * tanh((-x - knee) * invOneMinusKnee)
-                            }
-                            val clamped = round(x.coerceIn(-1.0, 1.0) * 32767.0).toInt()
-                            shortBuf[n * 2 + ch] = clamped.coerceIn(-32768, 32767).toShort()
+                            val mixed = dryMix * dry + wetMix * x
+                            if (ch == 0) proc0 = mixed else proc1 = mixed
                         }
+
+                        val peak = maxOf(abs(proc0), abs(proc1))
+                        limiterEnv = if (peak > limiterEnv) {
+                            attCoeff * limiterEnv + (1.0 - attCoeff) * peak
+                        } else {
+                            relCoeff * limiterEnv + (1.0 - relCoeff) * peak
+                        }
+                        val limGain = if (limiterEnv > limThresh) (limThresh / limiterEnv) else 1.0
+
+                        val s0 = (proc0 * limGain).coerceIn(-1.0, 1.0)
+                        val s1 = (proc1 * limGain).coerceIn(-1.0, 1.0)
+                        shortBuf[n * 2] = (s0 * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+                        shortBuf[n * 2 + 1] = (s1 * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
                     }
-                    // Flush denormals once per frame
                     for (b in 0 until 5) {
                         for (ch in 0 until 2) {
                             if (abs(z1[b][ch]) < 1e-18) z1[b][ch] = 0.0

@@ -207,7 +207,9 @@ bool NativeAudioEngine::openOboeStream() {
         }
 
         int32_t actualSr = mAudioStream->getSampleRate();
-        mStreamSampleRate.store(actualSr > 0 ? actualSr : 48000, std::memory_order_relaxed);
+        int32_t resolvedSr = actualSr > 0 ? actualSr : 48000;
+        mStreamSampleRate.store(resolvedSr, std::memory_order_relaxed);
+        recomputeEqualizerForSampleRate(resolvedSr);
         mJitterBuffer.onRouteChanged(btActive, burst);
 
         LOGI("Oboe opened: bt=%d api=%d sharing=%d perf=%d sr=%d burst=%d bufFrames=%d cap=%d",
@@ -308,8 +310,7 @@ void NativeAudioEngine::scheduleStreamReopen() {
             mReopenAgain.store(false, std::memory_order_release);
             stopAndCloseOboeStream();
 
-            std::memset(mEqZ1, 0, sizeof(mEqZ1));
-            std::memset(mEqZ2, 0, sizeof(mEqZ2));
+            mEqResetPending.store(true, std::memory_order_release);
             for (int retry = 0; retry < 5 && mIsRunning.load(std::memory_order_acquire) && !mShuttingDown.load(std::memory_order_acquire) && !mUseExternalOutput.load(std::memory_order_acquire); ++retry) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(120 * (1 << retry)));
                 if (!mIsRunning.load(std::memory_order_acquire) || mShuttingDown.load(std::memory_order_acquire) || mUseExternalOutput.load(std::memory_order_acquire)) break;
@@ -341,31 +342,28 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
     mJitterBuffer.observeCallbackFrames(numFrames);
     mJitterBuffer.readAudio(output, numFrames);
 
+    if (mEqResetPending.exchange(false, std::memory_order_acquire)) {
+        std::memset(mEqZ1, 0, sizeof(mEqZ1));
+        std::memset(mEqZ2, 0, sizeof(mEqZ2));
+        mLimiterEnv = 0.0;
+    }
+
     uint64_t seq1 = mEqSeq.load(std::memory_order_acquire);
     if ((seq1 & 1ULL) == 0 && seq1 != mAudioEqSeq) {
         EqBandCoeffs tempCoeffs[5];
         bool tempEnabled = mEqStagingEnabled;
+        double tempPreamp = mEqStagingPreamp;
         for (int b = 0; b < 5; ++b) {
             tempCoeffs[b] = mEqStagingCoeffs[b];
         }
         std::atomic_thread_fence(std::memory_order_acquire);
         uint64_t seq2 = mEqSeq.load(std::memory_order_acquire);
         if (seq1 == seq2) {
-            if (tempEnabled != mAudioEqEnabled) {
-                std::memset(mEqZ1, 0, sizeof(mEqZ1));
-                std::memset(mEqZ2, 0, sizeof(mEqZ2));
-            } else {
-                for (int b = 0; b < 5; ++b) {
-                    if (tempCoeffs[b].active != mAudioEqCoeffs[b].active) {
-                        mEqZ1[b][0] = 0.0; mEqZ1[b][1] = 0.0;
-                        mEqZ2[b][0] = 0.0; mEqZ2[b][1] = 0.0;
-                    }
-                }
-            }
             for (int b = 0; b < 5; ++b) {
                 mAudioEqCoeffs[b] = tempCoeffs[b];
             }
             mAudioEqEnabled = tempEnabled;
+            mAudioEqPreamp = tempPreamp;
             mAudioEqSeq = seq1;
         }
     }
@@ -374,19 +372,33 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
         std::memset(output, 0, static_cast<size_t>(numFrames) * 2 * sizeof(int16_t));
         std::memset(mEqZ1, 0, sizeof(mEqZ1));
         std::memset(mEqZ2, 0, sizeof(mEqZ2));
+        mLimiterEnv = 0.0;
     } else {
         const float gain = mVolumeGain.load(std::memory_order_relaxed);
         const bool applyGain = std::abs(gain - 1.0f) > 0.001f;
+        const double sr = static_cast<double>(std::max<int32_t>(8000, mStreamSampleRate.load(std::memory_order_relaxed)));
+        const double mixTarget = mAudioEqEnabled ? 1.0 : 0.0;
+        const double mixStep = 1.0 / (0.012 * sr); // ~12 ms smooth wet/dry crossfade
+        const double attCoeff = std::exp(-1.0 / (0.001 * sr));  // ~1 ms fast attack
+        const double relCoeff = std::exp(-1.0 / (0.100 * sr));  // ~100 ms smooth release
+        const double limThresh = 0.96;
 
-        if (mAudioEqEnabled) {
-            const double knee = 0.85;
-            const double invOneMinusKnee = 1.0 / (1.0 - knee);
+        if (mAudioEqEnabled || mAudioEqMix > 0.0001 || (applyGain && gain > 1.0f)) {
             const double dGain = static_cast<double>(gain);
 
             for (int n = 0; n < numFrames; ++n) {
+                if (mAudioEqMix < mixTarget) {
+                    mAudioEqMix = std::min(mixTarget, mAudioEqMix + mixStep);
+                } else if (mAudioEqMix > mixTarget) {
+                    mAudioEqMix = std::max(mixTarget, mAudioEqMix - mixStep);
+                }
+                const double wetMix = mAudioEqMix;
+                const double dryMix = 1.0 - wetMix;
+
+                double proc[2] = {0.0, 0.0};
                 for (int ch = 0; ch < 2; ++ch) {
                     const double dry = output[n * 2 + ch] / 32768.0;
-                    double x = dry;
+                    double x = dry * mAudioEqPreamp;
                     bool stateOk = true;
                     for (int b = 0; b < 5; ++b) {
                         const auto& c = mAudioEqCoeffs[b];
@@ -407,15 +419,25 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
                     if (!stateOk) {
                         x = dry;
                     }
+                    double mixed = dryMix * dry + wetMix * x;
                     if (applyGain) {
-                        x *= dGain;
+                        mixed *= dGain;
                     }
-                    if (x > knee) {
-                        x = knee + (1.0 - knee) * std::tanh((x - knee) * invOneMinusKnee);
-                    } else if (x < -knee) {
-                        x = -knee - (1.0 - knee) * std::tanh((-x - knee) * invOneMinusKnee);
-                    }
-                    int32_t clamped = static_cast<int32_t>(std::round(std::clamp(x, -1.0, 1.0) * 32767.0));
+                    proc[ch] = mixed;
+                }
+
+                // Stereo-linked smooth peak envelope limiter
+                const double peak = std::max(std::abs(proc[0]), std::abs(proc[1]));
+                if (peak > mLimiterEnv) {
+                    mLimiterEnv = attCoeff * mLimiterEnv + (1.0 - attCoeff) * peak;
+                } else {
+                    mLimiterEnv = relCoeff * mLimiterEnv + (1.0 - relCoeff) * peak;
+                }
+                const double limGain = (mLimiterEnv > limThresh) ? (limThresh / mLimiterEnv) : 1.0;
+
+                for (int ch = 0; ch < 2; ++ch) {
+                    double s = std::clamp(proc[ch] * limGain, -1.0, 1.0);
+                    int32_t clamped = static_cast<int32_t>(s * 32767.0);
                     output[n * 2 + ch] = static_cast<int16_t>(std::clamp(clamped, -32768, 32767));
                 }
             }
@@ -428,24 +450,9 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
             }
         } else if (applyGain) {
             int total_samples = numFrames * 2;
-            if (gain > 1.0f) {
-                const double knee = 0.85;
-                const double invOneMinusKnee = 1.0 / (1.0 - knee);
-                for (int i = 0; i < total_samples; ++i) {
-                    double s = (output[i] / 32768.0) * gain;
-                    if (s > knee) {
-                        s = knee + (1.0 - knee) * std::tanh((s - knee) * invOneMinusKnee);
-                    } else if (s < -knee) {
-                        s = -knee - (1.0 - knee) * std::tanh((-s - knee) * invOneMinusKnee);
-                    }
-                    int32_t clamped = static_cast<int32_t>(std::round(std::clamp(s, -1.0, 1.0) * 32767.0));
-                    output[i] = static_cast<int16_t>(std::clamp(clamped, -32768, 32767));
-                }
-            } else {
-                for (int i = 0; i < total_samples; ++i) {
-                    int32_t val = static_cast<int32_t>(output[i] * gain);
-                    output[i] = static_cast<int16_t>(std::clamp(val, -32768, 32767));
-                }
+            for (int i = 0; i < total_samples; ++i) {
+                int32_t val = static_cast<int32_t>(output[i] * gain);
+                output[i] = static_cast<int16_t>(std::clamp(val, -32768, 32767));
             }
         }
     }
@@ -505,14 +512,12 @@ void NativeAudioEngine::setUseExternalOutput(bool useExternal) {
         }
         mReopenPending.store(false, std::memory_order_release);
         stopAndCloseOboeStream();
-        std::memset(mEqZ1, 0, sizeof(mEqZ1));
-        std::memset(mEqZ2, 0, sizeof(mEqZ2));
+        mEqResetPending.store(true, std::memory_order_release);
         mStreamSampleRate.store(48000, std::memory_order_relaxed);
         mJitterBuffer.onRouteChanged(mBluetoothRouteActive.load(std::memory_order_acquire), 480);
         LOGI("Switched live output backend -> External Android AudioTrack");
     } else {
-        std::memset(mEqZ1, 0, sizeof(mEqZ1));
-        std::memset(mEqZ2, 0, sizeof(mEqZ2));
+        mEqResetPending.store(true, std::memory_order_release);
         LOGI("Switched live output backend -> Native Oboe");
         scheduleStreamReopen();
     }
@@ -623,7 +628,7 @@ float NativeAudioEngine::getVolumeGain() const {
 
 void NativeAudioEngine::setLowLatencyMode(bool lowLatency) {
     bool prev = mLowLatencyMode.exchange(lowLatency, std::memory_order_relaxed);
-    if (prev != lowLatency && mIsRunning.load(std::memory_order_relaxed)) {
+    if (prev != lowLatency && mIsRunning.load(std::memory_order_relaxed) && !mUseExternalOutput.load(std::memory_order_relaxed)) {
         scheduleStreamReopen();
     }
 }
@@ -634,7 +639,7 @@ bool NativeAudioEngine::isLowLatencyMode() const {
 
 void NativeAudioEngine::setEnableAudioEffects(bool enabled) {
     bool prev = mEnableAudioEffects.exchange(enabled, std::memory_order_relaxed);
-    if (prev != enabled && mIsRunning.load(std::memory_order_relaxed)) {
+    if (prev != enabled && mIsRunning.load(std::memory_order_relaxed) && !mUseExternalOutput.load(std::memory_order_relaxed)) {
         scheduleStreamReopen();
     }
 }
@@ -685,6 +690,19 @@ void NativeAudioEngine::setPartyPeers(const std::vector<std::string>& peers) {
     mPartyPeerAddrs = std::move(addrs);
 }
 
+void NativeAudioEngine::recomputeEqualizerForSampleRate(int32_t sampleRate) {
+    float b0 = mEqGainsDb[0].load(std::memory_order_relaxed);
+    float b1 = mEqGainsDb[1].load(std::memory_order_relaxed);
+    float b2 = mEqGainsDb[2].load(std::memory_order_relaxed);
+    float b3 = mEqGainsDb[3].load(std::memory_order_relaxed);
+    float b4 = mEqGainsDb[4].load(std::memory_order_relaxed);
+    bool en = mEqStagingEnabled;
+    if (en) {
+        mStreamSampleRate.store(sampleRate > 0 ? sampleRate : 48000, std::memory_order_relaxed);
+        setEqualizerBands(true, b0, b1, b2, b3, b4);
+    }
+}
+
 void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, float b2, float b3, float b4) {
     auto sanitize = [](float v) -> float {
         return std::isfinite(v) ? std::clamp(v, -12.0f, 12.0f) : 0.0f;
@@ -696,13 +714,15 @@ void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, floa
         sanitize(b3),
         sanitize(b4)
     };
+    float maxPosDb = 0.0f;
     for (int i = 0; i < 5; ++i) {
         mEqGainsDb[i].store(bands[i], std::memory_order_relaxed);
+        if (bands[i] > maxPosDb) maxPosDb = bands[i];
     }
 
     constexpr double PI = 3.14159265358979323846;
     const double freqs[5] = {60.0, 230.0, 910.0, 3600.0, 14000.0};
-    const double sr = 48000.0;
+    const double sr = static_cast<double>(std::max<int32_t>(8000, mStreamSampleRate.load(std::memory_order_relaxed)));
     const double q = 1.15;
     bool any_active = false;
     EqBandCoeffs computed[5];
@@ -714,8 +734,9 @@ void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, floa
             continue;
         }
         any_active = true;
+        double fc = std::min(freqs[i], 0.45 * sr);
         double A = std::pow(10.0, gainDb / 40.0);
-        double w0 = 2.0 * PI * freqs[i] / sr;
+        double w0 = 2.0 * PI * fc / sr;
         double alpha = std::sin(w0) / (2.0 * q);
         double cos_w0 = std::cos(w0);
 
@@ -736,6 +757,10 @@ void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, floa
         };
     }
 
+    const double preamp = (enabled && any_active && maxPosDb > 0.05f)
+        ? std::pow(10.0, -0.75 * static_cast<double>(maxPosDb) / 20.0)
+        : 1.0;
+
     std::lock_guard<std::mutex> lock(mEqWriteMutex);
     uint64_t seq = mEqSeq.load(std::memory_order_relaxed);
     mEqSeq.store(seq + 1, std::memory_order_release); // Odd: write in progress
@@ -744,6 +769,7 @@ void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, floa
     for (int i = 0; i < 5; ++i) {
         mEqStagingCoeffs[i] = computed[i];
     }
+    mEqStagingPreamp = preamp;
     mEqStagingEnabled = enabled && any_active;
 
     mEqSeq.store(seq + 2, std::memory_order_release); // Even: consistent snapshot ready

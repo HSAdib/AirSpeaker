@@ -132,16 +132,22 @@ private:
     };
     std::mutex mEqWriteMutex;
     std::atomic<uint64_t> mEqSeq{0};
+    std::atomic<bool> mEqResetPending{false};
     bool mEqStagingEnabled{false};
+    double mEqStagingPreamp{1.0};
     EqBandCoeffs mEqStagingCoeffs[5];
     std::atomic<float> mEqGainsDb[5]{{0.0f}, {0.0f}, {0.0f}, {0.0f}, {0.0f}};
 
-    // Audio-thread-exclusive EQ snapshot & filter delay lines
+    // Audio-thread-exclusive EQ snapshot, crossfade, limiter & filter delay lines
     uint64_t mAudioEqSeq{0};
     bool mAudioEqEnabled{false};
+    double mAudioEqPreamp{1.0};
+    double mAudioEqMix{0.0};
+    double mLimiterEnv{0.0};
     EqBandCoeffs mAudioEqCoeffs[5];
     double mEqZ1[5][2]{{0.0}};
     double mEqZ2[5][2]{{0.0}};
+    void recomputeEqualizerForSampleRate(int32_t sampleRate);
 
     JitterBuffer mJitterBuffer;
 };

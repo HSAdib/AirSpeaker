@@ -282,7 +282,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     // CRITICAL BLUETOOTH FIX:
     // Bluetooth A2DP callbacks request 960..2880+ frames per burst.
     // Keep ring buffer high enough (>= 2x observed callback burst + headroom) so onAudioReady NEVER starves.
-    const size_t baseLowWaterFrames = btMode ? ((sampleRate * 50) / 1000) : ((sampleRate * 15) / 1000);
+    const size_t baseLowWaterFrames = btMode ? ((sampleRate * 80) / 1000) : ((sampleRate * 15) / 1000);
     const size_t burstSafeFrames = (obsFrames * 2) + (btMode ? 480 : 240);
     const size_t lowWaterFrames = std::clamp<size_t>(
         std::max(baseLowWaterFrames, burstSafeFrames),
@@ -291,7 +291,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     );
     const float lowWaterMs = (static_cast<float>(lowWaterFrames) * 1000.0f) / static_cast<float>(sampleRate);
     const float minEffectiveTarget = btMode
-        ? std::max(100.0f, lowWaterMs + 40.0f)
+        ? std::max(110.0f, lowWaterMs + 40.0f)
         : std::max(10.0f, lowWaterMs + 5.0f);
     const float effectiveTargetMs = std::clamp(std::max(mLocalTargetBufferMs, minEffectiveTarget), 10.0f, 200.0f);
 

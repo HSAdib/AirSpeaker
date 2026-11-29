@@ -1970,7 +1970,7 @@
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AirSpeaker v1.3.0"
+                    android:text="AirSpeaker v1.3.1"
                     android:textColor="@color/m3_primary"
                     android:textSize="12sp"
                     android:textStyle="bold"
@@ -2105,7 +2105,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="Enable Audio Effects / Equalizer"
+                android:text="Allow System Audio Effects (Dolby / Wavelet)"
                 android:textColor="@color/m3_on_surface"
                 android:fontFamily="sans-serif"
                 

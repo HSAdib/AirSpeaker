@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.1] - 2026-11-30
+### Fixed
+- **Android & iOS Equalizer DSP Overhaul**:
+  - Removed hidden `+6 dB` `LoudnessEnhancer` distortion from Android `AudioStreamService`; renamed `switchAudioFx` to `"Allow System Audio Effects (Dolby / Wavelet)"` and switched to proper `ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION` / `ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION` broadcasts.
+  - Upgraded C++ `NativeAudioEngine`, Kotlin `InternalAudioStreamer`, and Swift `Swift5BandBiquadDSP` with sample-rate-aware biquads, automatic positive-boost headroom scaling, stereo-linked smooth peak envelope limiting (replacing raw `tanh` clipping), and click-free ~12 ms wet/dry EQ crossfades.
+  - Eliminated thread data races on `mEqZ1`/`mEqZ2` (`mEqResetPending` atomic flag), debounced EQ slider SharedPreferences writes, and fixed `party_join` / `party_host` EQ context selection.
+- **Bluetooth Earphone Hot-Plug & Playback Stability**:
+  - Added automatic `AudioTrack` `ERROR_DEAD_OBJECT` / `ERROR_INVALID_OPERATION` recovery, `OnRoutingChangedListener`, `LE_AUDIO_CONNECTION_STATE_CHANGED` handling, and BT-safe `JitterBuffer` `80 ms` low-water / `110 ms` target floor.
+  - Added `AVAudioEngineConfigurationChange` observer and `100 ms` BT buffer floor on iOS.
+
 ## [1.3.0] - 2026-11-30
 ### Added & Improved
 - **Unified Settings Layout Across All 5 OSes**:

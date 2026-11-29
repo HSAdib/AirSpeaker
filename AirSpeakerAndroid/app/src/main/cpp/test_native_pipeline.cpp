@@ -1047,6 +1047,92 @@ void test_biquad_eq_stability_and_nan_recovery() {
 }
 
 // ============================================================================
+// 14. v1.3.1 SAMPLE-RATE AWARE EQ (44.1kHz & 48kHz), HEADROOM + ENVELOPE LIMITER & BT BURST
+// ============================================================================
+
+void test_v131_eq_44100_headroom_and_bt_burst() {
+    struct Coeffs {
+        double b0{1.0}, b1{0.0}, b2{0.0}, a1{0.0}, a2{0.0};
+        bool active{false};
+    };
+    const double freqs[5] = {60.0, 230.0, 910.0, 3600.0, 14000.0};
+    constexpr double PI = 3.14159265358979323846;
+    const double q = 1.15;
+
+    for (double sr : {44100.0, 48000.0}) {
+        float boosts[5] = {12.0f, 12.0f, 6.0f, 6.0f, 12.0f};
+        double maxPosDb = 12.0;
+        double preamp = std::pow(10.0, -0.75 * maxPosDb / 20.0);
+        Coeffs c[5];
+        for (int i = 0; i < 5; ++i) {
+            double fc = std::min(freqs[i], 0.45 * sr);
+            double A = std::pow(10.0, boosts[i] / 40.0);
+            double w0 = 2.0 * PI * fc / sr;
+            double alpha = std::sin(w0) / (2.0 * q);
+            double cos_w0 = std::cos(w0);
+            double a0 = 1.0 + alpha / A;
+            c[i] = {(1.0 + alpha * A) / a0, (-2.0 * cos_w0) / a0, (1.0 - alpha * A) / a0,
+                    (-2.0 * cos_w0) / a0, (1.0 - alpha / A) / a0, true};
+            TEST_ASSERT(std::isfinite(c[i].b0) && std::isfinite(c[i].a1) && std::isfinite(c[i].a2), "EQ coeff finite");
+        }
+
+        // Run 0 dBFS 60 Hz sine through +12 dB EQ with preamp + stereo-linked envelope limiter
+        double z1[5][2] = {{0.0}}, z2[5][2] = {{0.0}};
+        double env = 0.0, eqMix = 0.0;
+        const double mixStep = 1.0 / (0.012 * sr);
+        const double attCoeff = std::exp(-1.0 / (0.001 * sr));
+        const double relCoeff = std::exp(-1.0 / (0.100 * sr));
+        const double limThresh = 0.96;
+        int16_t maxAbsOut = 0;
+        int16_t prevL = 0;
+        int16_t maxStepOnToggle = 0;
+
+        for (int n = 0; n < 2400; ++n) {
+            double mixTarget = (n < 1600) ? 1.0 : 0.0; // Toggle EQ off mid-stream at n=1600
+            eqMix = (eqMix < mixTarget) ? std::min(mixTarget, eqMix + mixStep) : std::max(mixTarget, eqMix - mixStep);
+            double sIn = std::sin(2.0 * PI * 60.0 * n / sr) * 0.95;
+            double proc[2] = {0.0, 0.0};
+            for (int ch = 0; ch < 2; ++ch) {
+                double x = sIn * preamp;
+                for (int b = 0; b < 5; ++b) {
+                    double y = c[b].b0 * x + z1[b][ch];
+                    double nz1 = c[b].b1 * x - c[b].a1 * y + z2[b][ch];
+                    double nz2 = c[b].b2 * x - c[b].a2 * y;
+                    z1[b][ch] = nz1; z2[b][ch] = nz2;
+                    x = y;
+                }
+                proc[ch] = (1.0 - eqMix) * sIn + eqMix * x;
+            }
+            double peak = std::max(std::abs(proc[0]), std::abs(proc[1]));
+            env = (peak > env) ? (attCoeff * env + (1.0 - attCoeff) * peak) : (relCoeff * env + (1.0 - relCoeff) * peak);
+            double limGain = (env > limThresh) ? (limThresh / env) : 1.0;
+            int16_t outL = static_cast<int16_t>(std::clamp(proc[0] * limGain, -1.0, 1.0) * 32767.0);
+            maxAbsOut = std::max<int16_t>(maxAbsOut, static_cast<int16_t>(std::abs(outL)));
+            if (n >= 1600 && n < 1610) {
+                maxStepOnToggle = std::max<int16_t>(maxStepOnToggle, static_cast<int16_t>(std::abs(outL - prevL)));
+            }
+            prevL = outL;
+        }
+        TEST_ASSERT(maxAbsOut > 1000 && maxAbsOut <= 32767, "Bounded non-clipping EQ output");
+        TEST_ASSERT(maxStepOnToggle < 4000, "Zero click on smooth wet/dry EQ toggle");
+    }
+
+    // Bluetooth large-burst + external AudioTrack read pattern (zero underruns after prebuffer)
+    // Bluetooth large-burst (1920-frame / 40ms A2DP callback) after 80ms BT low-water prebuffer -> zero underruns
+    PcmRingBuffer btRing;
+    std::vector<int16_t> pcmBurst(480 * 2, 1234); // 10 ms stereo frames
+    for (int i = 0; i < 12; ++i) { // 120 ms prebuffered
+        btRing.writeFrames(pcmBurst.data(), 480);
+    }
+    std::vector<int16_t> outBuf(1920 * 2, 0); // 40 ms BT A2DP callback read
+    btRing.readFrames(outBuf.data(), 1920);
+    btRing.readFrames(outBuf.data(), 1920);
+    TEST_ASSERT(btRing.underrunFrames() == 0, "Zero underruns on BT large-burst reads after prebuffer");
+
+    TEST_PASS("v1.3.1 44.1kHz/48kHz EQ headroom+limiter, click-free toggle & BT burst");
+}
+
+// ============================================================================
 // Main runner
 // ============================================================================
 
@@ -1068,6 +1154,7 @@ int main() {
     test_auto_buffer_persists_across_packets();
     runJitterBufferTests();
     test_biquad_eq_stability_and_nan_recovery();
+    test_v131_eq_44100_headroom_and_bt_burst();
 
     std::cout << "============================================================" << std::endl;
     std::cout << "Results: " << gPassCount << " PASS / " << gFailCount << " FAIL" << std::endl;

@@ -17,6 +17,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.audiofx.AudioEffect
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
@@ -150,11 +151,44 @@ class AudioStreamService : Service() {
     private var pausedByHeadset = false
     private var pausedByFocus = false
     private var savedVolumeGain = 1.0f
-    private var loudnessEnhancer: android.media.audiofx.LoudnessEnhancer? = null
     private var lastAttachedSessionId = 0
     private var currentMediaProjection: MediaProjection? = null
     private var mediaProjectionCallback: MediaProjection.Callback? = null
     private val serviceHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val debouncedRouteSyncRunnable = Runnable { syncBluetoothRouteToNative(force = false) }
+
+    private fun loadSavedEqIntoNative() {
+        try {
+            val prefs = getSharedPreferences("AirSpeakerEQ", Context.MODE_PRIVATE)
+            val jsonStr = prefs.getString("eq_state", null) ?: return
+            val root = JSONObject(jsonStr)
+            val ctxKey = if (ControlChannel.isPartyJoinerActive) "party_join" else "player"
+            val ctxObj = root.optJSONObject("contexts")?.optJSONObject(ctxKey)
+            val univObj = root.optJSONObject("contexts")?.optJSONObject("universal")
+
+            val ctxEnabled = ctxObj?.optBoolean("enabled", false) ?: false
+            val ctxBands = ctxObj?.optJSONArray("bands")
+            val univEnabled = (univObj?.optBoolean("enabled", false) ?: false) &&
+                (univObj?.optBoolean("apply_rx", false) ?: false)
+            val univBands = univObj?.optJSONArray("bands")
+
+            val effectiveEnabled = ctxEnabled || univEnabled
+            val effective = FloatArray(5)
+            for (i in 0 until 5) {
+                var sum = 0f
+                if (ctxEnabled && ctxBands != null && i < ctxBands.length()) {
+                    sum += ctxBands.optDouble(i, 0.0).toFloat()
+                }
+                if (univEnabled && univBands != null && i < univBands.length()) {
+                    sum += univBands.optDouble(i, 0.0).toFloat()
+                }
+                effective[i] = sum.coerceIn(-12.0f, 12.0f)
+            }
+            AudioNative.safeSetEqBands(effectiveEnabled, effective)
+        } catch (e: Exception) {
+            Log.w(TAG, "loadSavedEqIntoNative skipped: ${e.message}")
+        }
+    }
 
     private fun applyEffectiveMuteAndGain() {
         val effectiveMute = userMuted || pausedByHeadset || pausedByFocus
@@ -173,6 +207,47 @@ class AudioStreamService : Service() {
         return userAudioTrack || btConnected
     }
 
+    private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
+        val framesPerBlock = 480 // 10 ms stereo
+        val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+            .coerceAtLeast(framesPerBlock * 4 * 2)
+        val targetMs = if (btActive) 100 else 50
+        val targetBufSize = (sampleRate * 4 * targetMs) / 1000
+        val bufSize = maxOf(minBufSize * 2, targetBufSize)
+
+        val builder = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(channelConfig)
+                    .setEncoding(audioFormat)
+                    .build()
+            )
+            .setBufferSizeInBytes(bufSize)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+        }
+        val track = builder.build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            try { track.release() } catch (_: Exception) {}
+            return null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            track.addOnRoutingChangedListener({
+                serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
+                serviceHandler.postDelayed(debouncedRouteSyncRunnable, 120L)
+            }, serviceHandler)
+        }
+        return track
+    }
+
     private fun startAudioTrackOutput() {
         synchronized(audioTrackLock) {
             if (audioTrackRunning) return
@@ -184,35 +259,11 @@ class AudioStreamService : Service() {
                 val channelConfig = AudioFormat.CHANNEL_OUT_STEREO
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
                 val framesPerBlock = 480 // 10 ms stereo
-                val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-                    .coerceAtLeast(framesPerBlock * 4 * 2)
-                // 120 ms AudioFlinger buffer so Bluetooth A2DP (SBC/AAC/LDAC) & BLE Audio never crackle
-                val targetBufSize = (sampleRate * 4 * 120) / 1000
-                val bufSize = maxOf(minBufSize * 2, targetBufSize)
 
                 var track: AudioTrack? = null
                 try {
-                    val builder = AudioTrack.Builder()
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build()
-                        )
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setSampleRate(sampleRate)
-                                .setChannelMask(channelConfig)
-                                .setEncoding(audioFormat)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(bufSize)
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
-                    }
-                    track = builder.build()
-                    if (track.state != AudioTrack.STATE_INITIALIZED) {
+                    track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, isBluetoothRouteActive)
+                    if (track == null) {
                         Log.e(TAG, "AudioTrack failed to initialize")
                         return@Thread
                     }
@@ -222,22 +273,78 @@ class AudioStreamService : Service() {
                     }
                     track.play()
                     activeBackendLabel = if (isBluetoothRouteActive) "BT • AudioTrack" else "AudioTrack"
-                    Log.i(TAG, "AudioTrack started: bufSize=$bufSize minBuf=$minBufSize sessionId=${track.audioSessionId} label=$activeBackendLabel")
+                    Log.i(TAG, "AudioTrack started: sessionId=${track.audioSessionId} label=$activeBackendLabel")
                     serviceHandler.post { updateAudioEffects() }
 
                     val shortBuf = ShortArray(framesPerBlock * 2)
+                    var consecutiveErrors = 0
+                    var needsFadeIn = true
+                    // Wait briefly for initial buffered audio so track.write doesn't drain empty ring buffer
+                    var preWait = 0
+                    while (audioTrackRunning && isStreaming && preWait < 20) {
+                        val peek = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
+                        if (peek > 0) {
+                            // Apply 3 ms fade-in ramp (144 frames @ 48 kHz)
+                            val rampFrames = minOf(peek, 144)
+                            for (f in 0 until rampFrames) {
+                                val g = f.toFloat() / rampFrames.toFloat()
+                                shortBuf[f * 2] = (shortBuf[f * 2] * g).toInt().toShort()
+                                shortBuf[f * 2 + 1] = (shortBuf[f * 2 + 1] * g).toInt().toShort()
+                            }
+                            needsFadeIn = false
+                            track.write(shortBuf, 0, peek * 2, AudioTrack.WRITE_BLOCKING)
+                            break
+                        }
+                        preWait++
+                        Thread.sleep(5)
+                    }
+
                     while (audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered > 0) {
+                            if (needsFadeIn) {
+                                val rampFrames = minOf(framesRendered, 144)
+                                for (f in 0 until rampFrames) {
+                                    val g = f.toFloat() / rampFrames.toFloat()
+                                    shortBuf[f * 2] = (shortBuf[f * 2] * g).toInt().toShort()
+                                    shortBuf[f * 2 + 1] = (shortBuf[f * 2 + 1] * g).toInt().toShort()
+                                }
+                                needsFadeIn = false
+                            }
                             val shortsToWrite = framesRendered * 2
                             var written = 0
                             while (written < shortsToWrite && audioTrackRunning && isStreaming) {
-                                val w = track.write(shortBuf, written, shortsToWrite - written, AudioTrack.WRITE_BLOCKING)
+                                val activeTrack = track ?: break
+                                val w = activeTrack.write(shortBuf, written, shortsToWrite - written, AudioTrack.WRITE_BLOCKING)
                                 if (w < 0) {
-                                    Log.w(TAG, "AudioTrack write error=$w")
+                                    consecutiveErrors++
+                                    Log.w(TAG, "AudioTrack write error=$w (count=$consecutiveErrors)")
+                                    val isDead = (w == AudioTrack.ERROR_DEAD_OBJECT || w == AudioTrack.ERROR_INVALID_OPERATION || consecutiveErrors >= 3)
+                                    if (isDead && audioTrackRunning && isStreaming) {
+                                        Log.w(TAG, "Recovering dead AudioTrack automatically...")
+                                        try { activeTrack.pause() } catch (_: Exception) {}
+                                        try { activeTrack.flush() } catch (_: Exception) {}
+                                        try { activeTrack.stop() } catch (_: Exception) {}
+                                        try { activeTrack.release() } catch (_: Exception) {}
+                                        Thread.sleep(40)
+                                        track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, isBluetoothRouteActive)
+                                        synchronized(audioTrackLock) {
+                                            audioTrackInstance = track
+                                        }
+                                        if (track != null) {
+                                            track.play()
+                                            consecutiveErrors = 0
+                                            needsFadeIn = true
+                                            serviceHandler.post { updateAudioEffects() }
+                                        } else {
+                                            Thread.sleep(50)
+                                        }
+                                        break
+                                    }
                                     Thread.sleep(10)
                                     break
                                 }
+                                consecutiveErrors = 0
                                 if (w == 0) break
                                 written += w
                             }
@@ -294,6 +401,7 @@ class AudioStreamService : Service() {
     }
 
     fun updateOutputEngineLive(engineName: String, fxEnabled: Boolean) {
+        if (audioOutputEngine == engineName && enableAudioEffects == fxEnabled) return
         audioOutputEngine = engineName
         enableAudioEffects = fxEnabled
         val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
@@ -347,6 +455,9 @@ class AudioStreamService : Service() {
             if (isStreaming) {
                 if (wantAudioTrack) {
                     AudioNative.nativeSetUseExternalOutput(true)
+                    if (routeChanged && audioTrackRunning) {
+                        stopAudioTrackOutput()
+                    }
                     if (routeChanged || backendMismatch || force) {
                         AudioNative.nativeOnAudioRouteChanged(btConnected)
                     }
@@ -407,9 +518,11 @@ class AudioStreamService : Service() {
                         notifyStateChanged()
                     }
                 }
-                "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" -> {
-                    Log.i(TAG, "Bluetooth A2DP connection state changed")
-                    serviceHandler.postDelayed({ syncBluetoothRouteToNative(force = false) }, 200L)
+                "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED",
+                "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED" -> {
+                    Log.i(TAG, "Bluetooth A2DP/LE Audio connection state changed")
+                    serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
+                    serviceHandler.postDelayed(debouncedRouteSyncRunnable, 200L)
                     serviceHandler.postDelayed({ syncBluetoothRouteToNative(force = false) }, 800L)
                 }
             }
@@ -427,6 +540,7 @@ class AudioStreamService : Service() {
             addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             addAction(Intent.ACTION_HEADSET_PLUG)
             addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED")
+            addAction("android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED")
         }
         ContextCompat.registerReceiver(
             this,
@@ -435,6 +549,7 @@ class AudioStreamService : Service() {
             ContextCompat.RECEIVER_EXPORTED
         )
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, serviceHandler)
+        loadSavedEqIntoNative()
         syncBluetoothRouteToNative(force = true)
     }
 
@@ -452,11 +567,8 @@ class AudioStreamService : Service() {
         stopServingInternalAudio()
         releaseLocks()
 
-        try {
-            loudnessEnhancer?.release()
-        } catch (_: Exception) {}
-        loudnessEnhancer = null
-        lastAttachedSessionId = 0
+        enableAudioEffects = false
+        updateAudioEffects()
         instance = null
 
         super.onDestroy()
@@ -588,6 +700,7 @@ class AudioStreamService : Service() {
             return
         }
 
+        loadSavedEqIntoNative()
         if (needTrack) {
             startAudioTrackOutput()
         }
@@ -603,11 +716,7 @@ class AudioStreamService : Service() {
         Log.d(TAG, "stopAudioPlayer entry")
         isStreaming = false
         stopAudioTrackOutput()
-        try {
-            loudnessEnhancer?.release()
-        } catch (_: Exception) {}
-        loudnessEnhancer = null
-        lastAttachedSessionId = 0
+        updateAudioEffects()
 
         AudioNative.nativeStop()
         releaseAudioFocus()
@@ -877,11 +986,16 @@ class AudioStreamService : Service() {
                 enableAudioEffects = json.getBoolean("enable_audio_effects")
             }
             if (oldEngine != audioOutputEngine || oldFx != enableAudioEffects) {
-                val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-                AudioNative.nativeSetLowLatencyMode(lowLatency)
-                AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
                 if (isStreaming) {
-                    updateOutputEngineLive(audioOutputEngine, enableAudioEffects)
+                    val newEng = audioOutputEngine
+                    val newFx = enableAudioEffects
+                    audioOutputEngine = oldEngine
+                    enableAudioEffects = oldFx
+                    updateOutputEngineLive(newEng, newFx)
+                } else {
+                    val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
+                    AudioNative.nativeSetLowLatencyMode(lowLatency)
+                    AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
                 }
                 updateAudioEffects()
                 serviceHandler.postDelayed({ updateAudioEffects() }, 280L)
@@ -895,25 +1009,27 @@ class AudioStreamService : Service() {
         if (enableAudioEffects && isStreaming) {
             val trackSessionId = synchronized(audioTrackLock) { audioTrackInstance?.audioSessionId ?: 0 }
             val sessionId = if (audioTrackRunning && trackSessionId > 0) trackSessionId else AudioNative.nativeGetAudioSessionId()
-            if (sessionId > 0 && (loudnessEnhancer == null || sessionId != lastAttachedSessionId)) {
-                try { loudnessEnhancer?.release() } catch (_: Exception) {}
-                loudnessEnhancer = null
-                try {
-                    loudnessEnhancer = android.media.audiofx.LoudnessEnhancer(sessionId).apply {
-                        setTargetGain(600)
-                        enabled = true
-                    }
-                    lastAttachedSessionId = sessionId
-                    Log.i(TAG, "Attached LoudnessEnhancer to session $sessionId")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to attach LoudnessEnhancer: ${e.message}")
+            if (sessionId > 0 && sessionId != lastAttachedSessionId) {
+                if (lastAttachedSessionId > 0) {
+                    sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                        putExtra(AudioEffect.EXTRA_AUDIO_SESSION, lastAttachedSessionId)
+                        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    })
                 }
+                sendBroadcast(Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                })
+                lastAttachedSessionId = sessionId
+                Log.i(TAG, "Opened system audio effect session $sessionId")
             }
-        } else {
-            try {
-                loudnessEnhancer?.release()
-            } catch (_: Exception) {}
-            loudnessEnhancer = null
+        } else if (lastAttachedSessionId > 0) {
+            sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, lastAttachedSessionId)
+                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+            })
+            Log.i(TAG, "Closed system audio effect session $lastAttachedSessionId")
             lastAttachedSessionId = 0
         }
     }

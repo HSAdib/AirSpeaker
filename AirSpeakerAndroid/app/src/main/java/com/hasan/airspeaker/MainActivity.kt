@@ -517,7 +517,7 @@ class MainActivity : AppCompatActivity() {
         val univApplyRx = prefs.getBoolean("universal_apply_rx", false)
         val univBands = FloatArray(5) { i -> prefs.getFloat("universal_band_$i", 0f) }
 
-        val isPartyJoin = isPartyJoinedActive || (currentTabIndex == 2 && partyModeScreen == "JOIN")
+        val isPartyJoin = isPartyJoinedActive
         val rxKey = if (isPartyJoin) "party_join" else "play"
         val rxModeEnabled = prefs.getBoolean("${rxKey}_enabled", false)
         val rxModeBands = FloatArray(5) { i -> prefs.getFloat("${rxKey}_band_$i", 0f) }
@@ -530,7 +530,7 @@ class MainActivity : AppCompatActivity() {
             sum.coerceIn(-12.0f, 12.0f)
         }
 
-        val isPartyHost = isPartyHostBroadcastActive || (currentTabIndex == 2 && partyModeScreen == "HOST")
+        val isPartyHost = isPartyHostBroadcastActive
         val txKey = if (isPartyHost) "party_host" else "serve"
         val txModeEnabled = prefs.getBoolean("${txKey}_enabled", false)
         val txModeBands = FloatArray(5) { i -> prefs.getFloat("${txKey}_band_$i", 0f) }
@@ -735,6 +735,43 @@ class MainActivity : AppCompatActivity() {
             applyEffectiveEqualizerState()
         }
 
+        val pendingEqSaveRunnable = Runnable { saveDialogState() }
+        fun pushLiveEqFromSliders() {
+            val liveBands = FloatArray(5) { idx -> sliders[idx].value }
+            val liveEnabled = swEnable.isChecked
+            val univEnabled = prefs.getBoolean("universal_enabled", false)
+            val univApplyTx = prefs.getBoolean("universal_apply_tx", false)
+            val univApplyRx = prefs.getBoolean("universal_apply_rx", false)
+            val univBands = FloatArray(5) { i -> prefs.getFloat("universal_band_$i", 0f) }
+
+            if (contextKey == "play" || contextKey == "party_join" || contextKey == "universal") {
+                val isRxCtx = (contextKey == "play" || contextKey == "party_join")
+                val rxBands = if (isRxCtx) liveBands else FloatArray(5) { i -> prefs.getFloat("${if (isPartyJoinedActive) "party_join" else "play"}_band_$i", 0f) }
+                val rxEn = if (isRxCtx) liveEnabled else prefs.getBoolean("${if (isPartyJoinedActive) "party_join" else "play"}_enabled", false)
+                val uBands = if (contextKey == "universal") liveBands else univBands
+                val uEn = if (contextKey == "universal") liveEnabled else univEnabled
+                val uRx = if (contextKey == "universal") (cbDlgUnivRx?.isChecked ?: univApplyRx) else univApplyRx
+                val effRx = FloatArray(5) { i ->
+                    ((if (rxEn) rxBands[i] else 0f) + (if (uEn && uRx) uBands[i] else 0f)).coerceIn(-12f, 12f)
+                }
+                AudioNative.safeSetEqBands(rxEn || (uEn && uRx), effRx)
+            }
+            if (contextKey == "serve" || contextKey == "party_host" || contextKey == "universal") {
+                val isTxCtx = (contextKey == "serve" || contextKey == "party_host")
+                val txBands = if (isTxCtx) liveBands else FloatArray(5) { i -> prefs.getFloat("${if (isPartyHostBroadcastActive) "party_host" else "serve"}_band_$i", 0f) }
+                val txEn = if (isTxCtx) liveEnabled else prefs.getBoolean("${if (isPartyHostBroadcastActive) "party_host" else "serve"}_enabled", false)
+                val uBands = if (contextKey == "universal") liveBands else univBands
+                val uEn = if (contextKey == "universal") liveEnabled else univEnabled
+                val uTx = if (contextKey == "universal") (cbDlgUnivTx?.isChecked ?: univApplyTx) else univApplyTx
+                val effTx = FloatArray(5) { i ->
+                    ((if (txEn) txBands[i] else 0f) + (if (uEn && uTx) uBands[i] else 0f)).coerceIn(-12f, 12f)
+                }
+                InternalAudioStreamer.setOutboundEq(txEn || (uEn && uTx), effTx)
+            }
+            handler.removeCallbacks(pendingEqSaveRunnable)
+            handler.postDelayed(pendingEqSaveRunnable, 150L)
+        }
+
         cbDlgUnivTx?.setOnCheckedChangeListener { _, isChecked ->
             if (!isUpdatingUi) {
                 if (isChecked && !swEnable.isChecked) {
@@ -777,7 +814,7 @@ class MainActivity : AppCompatActivity() {
                         swEnable.isChecked = true
                         isUpdatingUi = false
                     }
-                    saveDialogState()
+                    pushLiveEqFromSliders()
                 }
             }
         }
@@ -892,8 +929,13 @@ class MainActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setView(sv)
             .setPositiveButton("✔ Done") { dialog, _ ->
+                handler.removeCallbacks(pendingEqSaveRunnable)
                 saveDialogState()
                 dialog.dismiss()
+            }
+            .setOnDismissListener {
+                handler.removeCallbacks(pendingEqSaveRunnable)
+                saveDialogState()
             }
             .show()
     }

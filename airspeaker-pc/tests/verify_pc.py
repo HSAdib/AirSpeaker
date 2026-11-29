@@ -1839,7 +1839,7 @@ def test_v112_settings_and_auto_provision() -> None:
         import version
         import virtual_device
 
-        assert version.APP_VERSION == "1.3.0", f"Expected 1.3.0, got {version.APP_VERSION}"
+        assert version.APP_VERSION == "1.3.1", f"Expected 1.3.1, got {version.APP_VERSION}"
         assert "virtual_driver_auto_provisioned" in config._DEFAULTS, "Missing virtual_driver_auto_provisioned default"
         assert callable(getattr(virtual_device, "is_process_elevated", None)), "Missing is_process_elevated()"
         assert callable(getattr(virtual_device, "has_airspeaker_virtual_speaker", None)), "Missing has_airspeaker_virtual_speaker()"

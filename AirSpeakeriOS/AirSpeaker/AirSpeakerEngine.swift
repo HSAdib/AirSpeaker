@@ -106,8 +106,11 @@ public final class Swift5BandBiquadDSP {
     private var z1 = [[Double]](repeating: [0.0, 0.0], count: 5)
     private var z2 = [[Double]](repeating: [0.0, 0.0], count: 5)
     private var isEnabled: Bool = false
+    private var preampGain: Double = 1.0
+    private var sampleRate: Double = 48000.0
+    private var eqMix: Double = 0.0
+    private var limiterEnv: Double = 0.0
     private var needsStateReset: Bool = false
-    private var bandResetMask: [Bool] = [false, false, false, false, false]
     private var lastChannels: Int = 2
 
     public func reset() {
@@ -116,23 +119,26 @@ public final class Swift5BandBiquadDSP {
         lock.unlock()
     }
 
-    public func setGains(enabled: Bool, gains: [Float]) {
+    public func setGains(enabled: Bool, gains: [Float], sampleRate srIn: Double = 48000.0) {
         let freqs: [Double] = [60.0, 230.0, 910.0, 3600.0, 14000.0]
-        let sr: Double = 48000.0
+        let sr: Double = max(8000.0, srIn)
         let q: Double = 1.15
         var anyActive = false
+        var maxPosDb: Double = 0.0
         var newCoeffs = Array(repeating: Coeffs(), count: 5)
 
         for i in 0..<5 {
             let raw = i < gains.count ? gains[i] : 0.0
             let g = raw.isFinite ? Double(max(-12.0, min(12.0, raw))) : 0.0
+            if g > maxPosDb { maxPosDb = g }
             if abs(g) <= 0.05 {
                 newCoeffs[i] = Coeffs(b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, active: false)
                 continue
             }
             anyActive = true
+            let fc = min(freqs[i], 0.45 * sr)
             let A = pow(10.0, g / 40.0)
-            let w0 = 2.0 * Double.pi * freqs[i] / sr
+            let w0 = 2.0 * Double.pi * fc / sr
             let alpha = sin(w0) / (2.0 * q)
             let cos_w0 = cos(w0)
             let a0 = 1.0 + alpha / A
@@ -147,37 +153,25 @@ public final class Swift5BandBiquadDSP {
             )
         }
 
-        lock.lock()
-        let wasEnabled = self.isEnabled
         let nextEnabled = enabled && anyActive
-        for i in 0..<5 {
-            if self.coeffs[i].active != newCoeffs[i].active {
-                self.bandResetMask[i] = true
-            }
-        }
+        let nextPreamp = (nextEnabled && maxPosDb > 0.05) ? pow(10.0, -0.75 * maxPosDb / 20.0) : 1.0
+
+        lock.lock()
+        self.sampleRate = sr
         self.coeffs = newCoeffs
+        self.preampGain = nextPreamp
         self.isEnabled = nextEnabled
-        if wasEnabled != nextEnabled {
-            self.needsStateReset = true
-        }
         lock.unlock()
     }
 
-    private func snapshotAndPrepareState(channels: Int) -> (Bool, [Coeffs]) {
+    private func snapshotAndPrepareState(channels: Int) -> (Bool, Double, Double, [Coeffs]) {
         lock.lock()
         let isEn = isEnabled
+        let preamp = preampGain
+        let sr = sampleRate
         let localCoeffs = coeffs
         let shouldReset = needsStateReset
         if shouldReset { needsStateReset = false }
-        var localBandResets = [false, false, false, false, false]
-        var anyBandReset = false
-        for i in 0..<5 {
-            if bandResetMask[i] {
-                localBandResets[i] = true
-                bandResetMask[i] = false
-                anyBandReset = true
-            }
-        }
         lock.unlock()
 
         if shouldReset || channels != lastChannels {
@@ -185,53 +179,55 @@ public final class Swift5BandBiquadDSP {
                 z1[i][0] = 0.0; z1[i][1] = 0.0
                 z2[i][0] = 0.0; z2[i][1] = 0.0
             }
+            limiterEnv = 0.0
             lastChannels = channels
-        } else if anyBandReset {
-            for i in 0..<5 where localBandResets[i] {
-                z1[i][0] = 0.0; z1[i][1] = 0.0
-                z2[i][0] = 0.0; z2[i][1] = 0.0
-            }
         }
-        return (isEn, localCoeffs)
+        return (isEn, preamp, sr, localCoeffs)
     }
 
-    /// Zero-allocation RX float stereo pass combining EQ + gain + single soft-knee limiter.
+    /// Zero-allocation RX float stereo pass combining EQ + headroom + smooth wet/dry crossfade + stereo-linked peak limiter.
     public func processFloatStereo(
         left: UnsafeMutablePointer<Float>,
         right: UnsafeMutablePointer<Float>,
         frameCount: Int,
         gain: Float
     ) {
-        let (isEn, localCoeffs) = snapshotAndPrepareState(channels: 2)
+        let (isEn, preamp, sr, localCoeffs) = snapshotAndPrepareState(channels: 2)
         guard frameCount > 0 else { return }
 
         let safeGain: Float = gain.isFinite ? max(0.0, min(2.0, gain)) : 1.0
-        let knee: Double = 0.85
-        let invOneMinusKnee: Double = 1.0 / (1.0 - knee)
         let dGain = Double(safeGain)
         let applyGain = abs(safeGain - 1.0) > 0.001
 
-        if !isEn {
+        if !isEn && eqMix <= 0.0001 && !(applyGain && safeGain > 1.0) {
             if applyGain {
                 for n in 0..<frameCount {
-                    var l = Double(left[n]) * dGain
-                    var r = Double(right[n]) * dGain
-                    if l > knee { l = knee + (1.0 - knee) * tanh((l - knee) * invOneMinusKnee) }
-                    else if l < -knee { l = -knee - (1.0 - knee) * tanh((-l - knee) * invOneMinusKnee) }
-                    if r > knee { r = knee + (1.0 - knee) * tanh((r - knee) * invOneMinusKnee) }
-                    else if r < -knee { r = -knee - (1.0 - knee) * tanh((-r - knee) * invOneMinusKnee) }
-                    left[n] = l.isFinite ? Float(max(-1.0, min(1.0, l))) : 0.0
-                    right[n] = r.isFinite ? Float(max(-1.0, min(1.0, r))) : 0.0
+                    left[n] = Float(max(-1.0, min(1.0, Double(left[n]) * dGain)))
+                    right[n] = Float(max(-1.0, min(1.0, Double(right[n]) * dGain)))
                 }
             }
             return
         }
 
+        let mixTarget: Double = isEn ? 1.0 : 0.0
+        let mixStep: Double = 1.0 / (0.012 * sr)
+        let attCoeff: Double = exp(-1.0 / (0.001 * sr))
+        let relCoeff: Double = exp(-1.0 / (0.100 * sr))
+        let limThresh: Double = 0.96
+
         for n in 0..<frameCount {
+            if eqMix < mixTarget {
+                eqMix = min(mixTarget, eqMix + mixStep)
+            } else if eqMix > mixTarget {
+                eqMix = max(mixTarget, eqMix - mixStep)
+            }
+            let wetMix = eqMix
+            let dryMix = 1.0 - wetMix
+
             let dryL = Double(left[n])
             let dryR = Double(right[n])
-            var xL = dryL
-            var xR = dryR
+            var xL = dryL * preamp
+            var xR = dryR * preamp
             var okL = true
             var okR = true
 
@@ -269,17 +265,23 @@ public final class Swift5BandBiquadDSP {
 
             if !okL { xL = dryL }
             if !okR { xR = dryR }
+            var mixL = dryMix * dryL + wetMix * xL
+            var mixR = dryMix * dryR + wetMix * xR
             if applyGain {
-                xL *= dGain
-                xR *= dGain
+                mixL *= dGain
+                mixR *= dGain
             }
-            if xL > knee { xL = knee + (1.0 - knee) * tanh((xL - knee) * invOneMinusKnee) }
-            else if xL < -knee { xL = -knee - (1.0 - knee) * tanh((-xL - knee) * invOneMinusKnee) }
-            if xR > knee { xR = knee + (1.0 - knee) * tanh((xR - knee) * invOneMinusKnee) }
-            else if xR < -knee { xR = -knee - (1.0 - knee) * tanh((-xR - knee) * invOneMinusKnee) }
 
-            left[n] = xL.isFinite ? Float(max(-1.0, min(1.0, xL))) : 0.0
-            right[n] = xR.isFinite ? Float(max(-1.0, min(1.0, xR))) : 0.0
+            let peak = max(abs(mixL), abs(mixR))
+            if peak > limiterEnv {
+                limiterEnv = attCoeff * limiterEnv + (1.0 - attCoeff) * peak
+            } else {
+                limiterEnv = relCoeff * limiterEnv + (1.0 - relCoeff) * peak
+            }
+            let limGain = limiterEnv > limThresh ? (limThresh / limiterEnv) : 1.0
+
+            left[n] = (mixL * limGain).isFinite ? Float(max(-1.0, min(1.0, mixL * limGain))) : 0.0
+            right[n] = (mixR * limGain).isFinite ? Float(max(-1.0, min(1.0, mixR * limGain))) : 0.0
         }
 
         // Flush denormals once per packet
@@ -293,7 +295,7 @@ public final class Swift5BandBiquadDSP {
 
     public func processInt16Samples(_ samples: inout [Int16], channels: Int = 2) {
         let ch = channels == 1 ? 1 : 2
-        let (isEn, localCoeffs) = snapshotAndPrepareState(channels: ch)
+        let (isEn, preamp, _, localCoeffs) = snapshotAndPrepareState(channels: ch)
         guard isEn, !samples.isEmpty else { return }
 
         let numFrames = samples.count / ch
@@ -303,7 +305,7 @@ public final class Swift5BandBiquadDSP {
         for n in 0..<numFrames {
             for c in 0..<ch {
                 let dry = Double(samples[n * ch + c]) / 32768.0
-                var x = dry
+                var x = dry * preamp
                 var stateOk = true
                 for b in 0..<5 {
                     let coeff = localCoeffs[b]
@@ -989,6 +991,24 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         NotificationCenter.default.addObserver(self, selector: #selector(handleRouteChange), name: AVAudioSession.routeChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: AVAudioSession.interruptionNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAudioInterruption), name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSNotification.Name.AVAudioEngineConfigurationChange, object: audioEngine)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleEngineConfigChange), name: NSNotification.Name.AVAudioEngineConfigurationChange, object: audioEngine)
+    }
+
+    @objc private func handleEngineConfigChange(notification: Notification) {
+        updateActiveRouteName()
+        if isAudioPlaying {
+            audioControlQueue.async { [weak self] in
+                guard let self = self, self.isAudioPlaying else { return }
+                if !self.audioEngine.isRunning {
+                    self.audioEngine.prepare()
+                    try? self.audioEngine.start()
+                    if !self.playerNode.isPlaying {
+                        self.playerNode.play()
+                    }
+                }
+            }
+        }
     }
 
     @objc private func handleAudioInterruption(notification: Notification) {
@@ -1481,9 +1501,10 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                             rxEQDSP.processFloatStereo(left: left, right: right, frameCount: Int(frameCount), gain: gain)
                         }
 
-                        let startupMinPrebuffer = max(2, Int(round(Double(effectiveTargetMs) / frameDurMs)))
+                        let btEffectiveFloor = btRoute ? max(100.0, Double(effectiveTargetMs)) : Double(effectiveTargetMs)
+                        let startupMinPrebuffer = max(2, Int(round(btEffectiveFloor / frameDurMs)))
                         let resumeCapMs = btRoute ? 100.0 : 60.0
-                        let resumeMinPrebuffer = max(2, Int(round(min(Double(effectiveTargetMs), resumeCapMs) / frameDurMs)))
+                        let resumeMinPrebuffer = max(2, Int(round(min(btEffectiveFloor, resumeCapMs) / frameDurMs)))
                         guard isRxSessionActive(sessionId) else { break }
                         audioControlQueue.async { [weak self] in
                             guard let self = self, self.isRxSessionActive(sessionId) else { return }
@@ -2887,7 +2908,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6.0
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.0"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.1"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
         request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
