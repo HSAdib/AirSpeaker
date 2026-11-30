@@ -2103,10 +2103,11 @@ class RegressionFixesTest(unittest.TestCase):
         fake_pa.get_device_count.return_value = 2
         fake_pa.get_default_output_device_info.return_value = {"index": 1}
         fake_pa.get_device_info_by_index.side_effect = lambda idx: fake_infos[idx]
+        fake_pa_mod = MagicMock(PyAudio=MagicMock(return_value=fake_pa))
         with patch.object(virtual_device, "_IS_LINUX", False), \
              patch.object(virtual_device, "_IS_MAC", False), \
              patch.object(virtual_device, "_IS_WIN", False), \
-             patch("pyaudiowpatch.PyAudio", return_value=fake_pa):
+             patch.dict(sys.modules, {"pyaudiowpatch": fake_pa_mod, "pyaudio": fake_pa_mod}):
             devs = virtual_device.detect_virtual_devices()
             self.assertEqual(len(devs), 2)
             self.assertTrue(any(d["is_output"] and d["is_airspeaker_virtual"] for d in devs))
