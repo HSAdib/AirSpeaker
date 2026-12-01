@@ -105,8 +105,11 @@ private:
     std::atomic<int> mSocketFd{-1};
     std::mutex mSenderIpMutex;
     std::string mLastSenderIp;
-    std::atomic<uint32_t> mAllowedSenderIpv4{0};
+    static constexpr size_t MAX_ALLOWED_SENDER_IPS = 8;
+    std::atomic<uint32_t> mAllowedSenderIpv4List[MAX_ALLOWED_SENDER_IPS]{};
+    std::atomic<size_t> mAllowedSenderCount{0};
     std::atomic<bool> mRequireAllowedSender{false};
+    std::atomic<int64_t> mLastIpDropLogMs{0};
     mutable std::mutex mAllowedSenderMutex;
     std::string mAllowedSenderIp;
 

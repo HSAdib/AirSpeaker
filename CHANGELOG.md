@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.4.0] - 2026-12-01
+### Fixed
+- **Android Native C++ Audio Restoration (`native_audio.h`, `native_audio.cpp`, `jitter_buffer.cpp`)**:
+  - Removed `oboe::SharingMode::Exclusive` (fixes silent MMAP output on Android 14–17 Pixel/Xiaomi/custom ROM HALs and `MIX_WITH_OTHERS` conflicts); always uses `SharingMode::Shared` with allocated session ID and burst-safe stream buffer floors.
+  - Added `SO_REUSEPORT` to UDP audio socket setup and moved `mJitterBuffer.start()` before `openOboeStream()` / `onRouteChanged()` so `reset()` never wipes `mObservedCallbackFrames`.
+  - Replaced single-IP `mAllowedSenderIpv4` filter with a lock-free 8-IPv4 whitelist (`mAllowedSenderIpv4List`) supporting multi-adapter PCs.
+  - Fixed `JitterBuffer::reset()` PPS/receive timestamp reset, updated `mCurrentRxPps` every 250 ms (with immediate non-zero initial rate), enforced `lowWaterFrames` floor (`1920` BT / `720` wired), fixed `mIsPrebuffering` ring double-counting, and clamped `mPacketDurationMs` to `[2.5, 60.0]` ms.
+- **Android Kotlin Playback, Multi-IP & Local Pref Isolation (`AudioStreamService.kt`, `ControlChannel.kt`, `MainActivity.kt`)**:
+  - Fixed `startAudioTrackOutput()` prebuffer deadlock (`minOf(framesPerBlock, 480)`) and removed per-frame `getAdvancedStats()` / `getStats()` JNI lock contention in the write loop.
+  - Added automatic Oboe -> AudioTrack fallback + Toast notification on `nativeStart` failure, persisted phone-local audio prefs (`audio_output_engine`, `enable_audio_effects`, `exclusive_audio_mode`, `stop_on_headset_disconnect`) in `airspeaker_prefs`, and stopped remote `CONFIG_SYNC` from overwriting them.
+  - Added `allIps` to `DiscoveredServer`, parsed `ips` from `PC_ANNOUNCE` / `BEACON`, and passed comma-separated IP whitelists to `AudioNative.safeSetAllowedSenderIp`.
+- **iOS Multi-IP & Audio Session Stability (`AirSpeakerEngine.swift`)**:
+  - Added `allIps` to `DiscoveredServer` and `atomicAllowedSenderIps` lock-protected set in `runAudioRxLoop`, stopped remote `CONFIG_SYNC` from overwriting iOS-local session/engine prefs (now persisted in `UserDefaults`), and re-asserted `playerNode.volume` on start/route/config changes.
+- **PC Python Capture, Multi-Adapter Routing & Volume Isolation (`network.py`, `ui.py`, `audio_capture.py`)**:
+  - Added `"ips"` to `ControlListener._build_announce_payload()` and `/24`-matching adapter socket binding in `UDPSender`.
+  - Eliminated double volume attenuation (`UDPSender` transmits unity gain `1.0` while serving), prevented OS speaker mute/zero-volume from silencing the phone when serving without Virtual Speaker, removed phone-local hardware keys from PC `CONFIG_SYNC`, added 250 ms settle + 100% unmute + stereo capture selection when activating Virtual Speaker, and force-refreshed adapters in `_check_target_server_ownership()`.
+
 ## [1.3.3] - 2026-12-01
 ### Fixed
 - **Windows CI Hang & Workflow Hardening**:

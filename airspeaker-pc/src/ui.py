@@ -1582,6 +1582,17 @@ class AirSpeakerApp:
                 self.serve_vs_create_btn.config(text="Install BlackHole" if _IS_MAC else "Setup Virtual Speaker")
                 self.serve_vs_create_btn.pack(side="right", padx=6, pady=2)
 
+    def _select_virtual_or_default_capture(self) -> None:
+        self._refresh_audio_devices()
+        for i, d in enumerate(self._audio_devices):
+            name_l = d.get("name", "").lower()
+            if "16ch" in name_l:
+                continue
+            if any(k in name_l for k in ("airspeaker", "cable", "blackhole 2ch", "blackhole", "soundflower", "airspeaker_sink", "vb-audio")):
+                self.audio_dev_combo.current(i + 1)
+                return
+        self.audio_dev_combo.current(0)
+
     def _on_use_virtual_speaker_toggled(self) -> None:
         enabled = bool(self.use_virtual_speaker_var.get())
         self.cfg["use_virtual_speaker"] = enabled
@@ -1589,13 +1600,21 @@ class AirSpeakerApp:
         if self._normal_streaming or self._party_streaming:
             if enabled:
                 if VirtualOutputRouter.activate_virtual_output(self.cfg):
+                    time.sleep(0.25)
+                    try:
+                        set_system_volume_and_mute(1.0, False)
+                    except Exception:
+                        pass
+                    self._select_virtual_or_default_capture()
                     self._status_set(f"Routed {_HOST_LABEL} audio to virtual speaker", ACCENT)
                 else:
+                    self._refresh_audio_devices()
                     self._status_set("Virtual speaker not ready — check Settings", WARN)
             else:
                 VirtualOutputRouter.restore_physical_output(self.cfg)
+                self._refresh_audio_devices()
+                self.audio_dev_combo.current(0)
                 self._status_set(f"Restored {_HOST_LABEL} physical speakers", ACCENT)
-            self._refresh_audio_devices()
             self.root.after(200, self._on_capture_source_selected)
 
     def _auto_provision_virtual_speaker_if_needed(self) -> None:
@@ -2633,10 +2652,6 @@ class AirSpeakerApp:
             "muted": self.muted_var.get(),
             "pc_name": socket.gethostname(),
             "pc_streaming": bool(self._streaming),
-            "audio_output_engine": self._phone_audio_engine,
-            "enable_audio_effects": self._phone_audio_fx,
-            "exclusive_audio_mode": self._phone_exclusive_mode,
-            "stop_on_headset_disconnect": self._phone_headset_disc,
             "party_mode": is_host,
             "is_party_host": is_host,
             "party_host_sync": is_host,
@@ -2676,7 +2691,7 @@ class AirSpeakerApp:
 
             if self._udp_sender:
                 self._udp_sender.set_codec_and_bitrate(c, br, f_ms)
-                self._udp_sender.set_routing_and_gain(True, gain, muted)
+                self._udp_sender.set_routing_and_gain(True, 1.0, muted)
 
         targets = self._get_all_target_ips()
         if not targets and self._play_selected_server_ip:
@@ -2849,7 +2864,7 @@ class AirSpeakerApp:
         sync_os = bool(getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get())
         rx_gain = max(1.0, gain) if sync_os else gain
         if self._udp_sender:
-            self._udp_sender.set_routing_and_gain(True, gain, muted)
+            self._udp_sender.set_routing_and_gain(True, 1.0, muted)
         if self._phone_receiver:
             self._phone_receiver.set_volume_gain(rx_gain)
         if self._party_join_receiver:
@@ -2877,7 +2892,7 @@ class AirSpeakerApp:
         if hasattr(self, "conn_mute_icon_btn"):
             self.conn_mute_icon_btn.config(text="🔇" if m else "🔊")
         if self._udp_sender:
-            self._udp_sender.set_routing_and_gain(True, self.volume_gain_var.get(), m)
+            self._udp_sender.set_routing_and_gain(True, 1.0, m)
         if self._phone_receiver:
             self._phone_receiver.set_muted(m)
         if self._party_join_receiver:
@@ -3153,7 +3168,7 @@ class AirSpeakerApp:
 
                 if self._udp_sender:
                     self._udp_sender.set_codec_and_bitrate(c, br, f_ms)
-                    self._udp_sender.set_routing_and_gain(True, gain, muted)
+                    self._udp_sender.set_routing_and_gain(True, 1.0, muted)
 
             self._schedule_save_config(250)
             logger.info("Applied incoming CONFIG_SYNC rev %d (session=%s, sync_id=%s)", incoming_rev, incoming_session_id, incoming_sync_id)
@@ -3188,9 +3203,18 @@ class AirSpeakerApp:
             self._stop_stream(from_party=True)
 
         if self.use_virtual_speaker_var.get():
-            VirtualOutputRouter.activate_virtual_output(self.cfg)
-
-        self._refresh_audio_devices()
+            activated = VirtualOutputRouter.activate_virtual_output(self.cfg)
+            if activated:
+                time.sleep(0.25)
+                try:
+                    set_system_volume_and_mute(1.0, False)
+                except Exception:
+                    pass
+                self._select_virtual_or_default_capture()
+            else:
+                self._refresh_audio_devices()
+        else:
+            self._refresh_audio_devices()
         self._refresh_pc_outputs()
 
         self.direction_var.set("FULL_DUPLEX" if self._play_active else "PC_TO_PHONE")
@@ -3245,7 +3269,7 @@ class AirSpeakerApp:
             if as_party or self.party_mode_var.get():
                 for dev_ip, dev_info in self._party_devices.items():
                     self._udp_sender.add_party_target(dev_ip, dev_info.get("port", AUDIO_PORT))
-            self._udp_sender.set_routing_and_gain(True, self.volume_gain_var.get(), self.muted_var.get())
+            self._udp_sender.set_routing_and_gain(True, 1.0, self.muted_var.get())
             self._udp_sender.start()
             self._on_eq_changed()
 
@@ -3449,6 +3473,12 @@ class AirSpeakerApp:
             tip = str(msg_or_ip or "").strip()
         if not tip or tip in ("0.0.0.0", "255.255.255.255"):
             return False, False
+        if tip in self._get_local_adapter_ips():
+            return True, False
+        try:
+            self._auto_refresh_adapters_if_changed(force=True)
+        except Exception:
+            pass
         if tip in self._get_local_adapter_ips():
             return True, False
         return False, True
@@ -3798,22 +3828,30 @@ class AirSpeakerApp:
         if os_state is None:
             return
         os_vol, os_mute = os_state
+        ignore_os_mute = bool(self._streaming and not self.use_virtual_speaker_var.get())
+        eff_mute = self.muted_var.get() if (ignore_os_mute and os_mute) else os_mute
+        update_vol = not (ignore_os_mute and os_vol <= 0.01)
+
         if self._last_os_vol is None:
             self._last_os_vol = os_vol
             self._last_os_mute = os_mute
         elif abs(os_vol - self._last_os_vol) >= 0.015 or os_mute != self._last_os_mute:
             self._last_os_vol = os_vol
             self._last_os_mute = os_mute
+            if not update_vol and eff_mute == self.muted_var.get():
+                return
             self._suppress_sync = True
             try:
-                self.volume_gain_var.set(round(os_vol, 2))
-                self.muted_var.set(os_mute)
-                self.gain_val_label.config(text=f"{int(os_vol * 100)}%")
-                if hasattr(self, "conn_vol_pct_label"):
-                    self.conn_vol_pct_label.config(text=f"{int(os_vol * 100)}%")
-                self.mute_btn.config(bg=ERROR_BG if os_mute else INPUT_BG, text="MUTED" if os_mute else "MUTE")
-                if hasattr(self, "conn_mute_icon_btn"):
-                    self.conn_mute_icon_btn.config(text="🔇" if os_mute else "🔊")
+                if update_vol:
+                    self.volume_gain_var.set(round(os_vol, 2))
+                    self.gain_val_label.config(text=f"{int(os_vol * 100)}%")
+                    if hasattr(self, "conn_vol_pct_label"):
+                        self.conn_vol_pct_label.config(text=f"{int(os_vol * 100)}%")
+                if not (ignore_os_mute and os_mute):
+                    self.muted_var.set(eff_mute)
+                    self.mute_btn.config(bg=ERROR_BG if eff_mute else INPUT_BG, text="MUTED" if eff_mute else "MUTE")
+                    if hasattr(self, "conn_mute_icon_btn"):
+                        self.conn_mute_icon_btn.config(text="🔇" if eff_mute else "🔊")
                 if self._phone_receiver:
                     self._phone_receiver.set_volume_gain(1.0)
                 if self._party_join_receiver:

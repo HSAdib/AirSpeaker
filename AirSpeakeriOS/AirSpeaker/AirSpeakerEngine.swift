@@ -385,14 +385,16 @@ public struct DiscoveredServer: Identifiable, Equatable {
     public let serving: Bool
     public let platform: String
     public let lastSeen: Date
+    public let allIps: [String]
 
-    public init(ip: String, hostname: String, port: Int, serving: Bool, platform: String, lastSeen: Date) {
+    public init(ip: String, hostname: String, port: Int, serving: Bool, platform: String, lastSeen: Date, allIps: [String]? = nil) {
         self.ip = ip
         self.hostname = hostname
         self.port = port
         self.serving = serving
         self.platform = platform
         self.lastSeen = lastSeen
+        self.allIps = allIps ?? [ip]
     }
 }
 
@@ -466,6 +468,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
 
     private let allowedSenderLock = NSLock()
     private var _atomicAllowedSenderIp: String = ""
+    private var _atomicAllowedSenderIps: Set<String> = []
     public var atomicAllowedSenderIp: String {
         get {
             allowedSenderLock.lock()
@@ -475,6 +478,23 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         set {
             allowedSenderLock.lock()
             _atomicAllowedSenderIp = newValue
+            if newValue.isEmpty {
+                _atomicAllowedSenderIps.removeAll()
+            } else {
+                _atomicAllowedSenderIps = [newValue]
+            }
+            allowedSenderLock.unlock()
+        }
+    }
+    public var atomicAllowedSenderIps: Set<String> {
+        get {
+            allowedSenderLock.lock()
+            defer { allowedSenderLock.unlock() }
+            return _atomicAllowedSenderIps
+        }
+        set {
+            allowedSenderLock.lock()
+            _atomicAllowedSenderIps = newValue
             allowedSenderLock.unlock()
         }
     }
@@ -487,12 +507,16 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if let v = valid {
             if let found = discoveredServers.first(where: { $0.ip == v }) {
                 connectedServerName = found.hostname
+                atomicAllowedSenderIps = Set(found.allIps + [v])
             } else {
                 connectedServerName = v
+                atomicAllowedSenderIps = [v]
             }
             connectedServerIp = v
             broadcastBeacon()
             sendConfigSync(forcePcm: true, targetIp: v)
+        } else {
+            atomicAllowedSenderIps = []
         }
         reconcileServerSelection()
     }
@@ -503,6 +527,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         connectedServerIp = ""
         connectedServerName = "PC"
         atomicAllowedSenderIp = ""
+        atomicAllowedSenderIps = []
         stateLock.lock()
         atomicConnectedServerIp = ""
         stateLock.unlock()
@@ -534,19 +559,35 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         reconcileServerSelection()
     }
 
-    private func updateDiscoveredServer(ip: String, hostname: String, port: Int, serving: Bool, platform: String) {
+    private func updateDiscoveredServer(ip: String, hostname: String, port: Int, serving: Bool, platform: String, extraIps: [String] = []) {
         let clean = ip.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty || AirSpeakerEngine.getLocalIpv4Addresses().contains(clean) || clean == "127.0.0.1" { return }
+        let myIps = AirSpeakerEngine.getLocalIpv4Addresses()
+        if clean.isEmpty || myIps.contains(clean) || clean == "127.0.0.1" { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             let existingIdx = self.discoveredServers.firstIndex { $0.ip == clean }
             let sName = !hostname.isEmpty ? hostname : (existingIdx != nil ? self.discoveredServers[existingIdx!].hostname : "AirSpeaker Server")
             let sPort = (port > 0) ? port : 5004
-            let s = DiscoveredServer(ip: clean, hostname: sName, port: sPort, serving: serving, platform: platform, lastSeen: Date())
+            var merged = Set<String>([clean])
+            for e in extraIps {
+                let t = e.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty && t != "127.0.0.1" && !myIps.contains(t) {
+                    merged.insert(t)
+                }
+            }
+            if let idx = existingIdx {
+                for old in self.discoveredServers[idx].allIps {
+                    merged.insert(old)
+                }
+            }
+            let s = DiscoveredServer(ip: clean, hostname: sName, port: sPort, serving: serving, platform: platform, lastSeen: Date(), allIps: Array(merged))
             if let idx = existingIdx {
                 self.discoveredServers[idx] = s
             } else {
                 self.discoveredServers.append(s)
+            }
+            if self.selectedServerIp == clean {
+                self.atomicAllowedSenderIps = merged
             }
             self.reconcileServerSelection()
         }
@@ -608,7 +649,9 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     @Published public var delayHistory: [Double] = Array(repeating: 0.0, count: 60)
     @Published public var activeCodecName: String = "PCM16"
     @Published public var opusBitrateKbps: String = "192"
-    @Published public var outputEngineMode: String = "AUDIOTRACK_STANDARD"
+    @Published public var outputEngineMode: String = UserDefaults.standard.string(forKey: "AirSpeakerOutputEngineMode") ?? "AUDIOTRACK_STANDARD" {
+        didSet { UserDefaults.standard.set(outputEngineMode, forKey: "AirSpeakerOutputEngineMode") }
+    }
     @Published public var activeAudioRouteName: String = "System Output"
     @Published public var keepScreenAwake: Bool = (UserDefaults.standard.object(forKey: "keep_screen_awake") as? Bool) ?? true {
         didSet {
@@ -619,8 +662,12 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         }
     }
     @Published public var enableAudioEffects: Bool = false
-    @Published public var exclusiveAudioMode: String = "MIX_WITH_OTHERS"
-    @Published public var stopOnHeadsetDisconnect: Bool = false
+    @Published public var exclusiveAudioMode: String = UserDefaults.standard.string(forKey: "AirSpeakerExclusiveAudioMode") ?? "MIX_WITH_OTHERS" {
+        didSet { UserDefaults.standard.set(exclusiveAudioMode, forKey: "AirSpeakerExclusiveAudioMode") }
+    }
+    @Published public var stopOnHeadsetDisconnect: Bool = UserDefaults.standard.bool(forKey: "AirSpeakerStopOnHeadsetDisconnect") {
+        didSet { UserDefaults.standard.set(stopOnHeadsetDisconnect, forKey: "AirSpeakerStopOnHeadsetDisconnect") }
+    }
     @Published public var availableIpListText: String = ""
     @Published public var localSyncRev: Int = 1
 
@@ -1033,6 +1080,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.playbackSessionId &+= 1
                 self.playerNode.stop()
+                self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
                 self.audioBufferQueueCount.reset()
                 self.isPrebufferingAudio = true
                 if !self.audioEngine.isRunning {
@@ -1054,6 +1102,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.playbackSessionId &+= 1
                 self.playerNode.stop()
+                self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
                 self.audioBufferQueueCount.reset()
                 self.isPrebufferingAudio = true
                 self.hasPlayedAudioInSession = false
@@ -1070,6 +1119,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.playbackSessionId &+= 1
                 self.playerNode.stop()
+                self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
                 self.audioBufferQueueCount.reset()
                 self.isPrebufferingAudio = true
                 self.hasPlayedAudioInSession = false
@@ -1106,6 +1156,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.playbackSessionId &+= 1
                 self.playerNode.stop()
+                self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
                 self.audioBufferQueueCount.reset()
                 self.isPrebufferingAudio = true
                 self.hasPlayedAudioInSession = false
@@ -1169,6 +1220,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             self.isPrebufferingAudio = true
             self.hasPlayedAudioInSession = false
             self.playerNode.stop()
+            self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
             if !self.audioEngine.isRunning {
                 try? self.audioEngine.start()
             }
@@ -1331,11 +1383,11 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 continue
             }
 
-            let allowedSender = atomicAllowedSenderIp
+            let allowedIps = atomicAllowedSenderIps
             stateLock.lock()
             let isParty = atomicRelayActive
-            if !allowedSender.isEmpty {
-                if senderIp != allowedSender {
+            if !allowedIps.isEmpty {
+                if !allowedIps.contains(senderIp) {
                     stateLock.unlock()
                     continue
                 }
@@ -2058,7 +2110,8 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                     updateDiscoveredPartyHost(name: pcName, ip: senderIp, port: 5004, isExtended: isExt)
                 }
             } else {
-                updateDiscoveredServer(ip: senderIp, hostname: pcName, port: aPort, serving: isServing, platform: platform)
+                let extraIps = payload["ips"] as? [String] ?? []
+                updateDiscoveredServer(ip: senderIp, hostname: pcName, port: aPort, serving: isServing, platform: platform, extraIps: extraIps)
                 discoveredPartyHosts.removeAll { $0.ip == senderIp }
             }
 
@@ -2122,7 +2175,8 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 let isServingBeacon = payload["serving"] as? Bool ?? false
                 if isServingBeacon {
                     let platform = payload["platform"] as? String ?? "android"
-                    updateDiscoveredServer(ip: senderIp, hostname: dev, port: bPort, serving: true, platform: platform)
+                    let extraIps = payload["ips"] as? [String] ?? []
+                    updateDiscoveredServer(ip: senderIp, hostname: dev, port: bPort, serving: true, platform: platform, extraIps: extraIps)
                 } else {
                     discoveredServers.removeAll { $0.ip == senderIp && $0.platform != "pc" }
                 }
@@ -2263,24 +2317,6 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             }
             if let bRate = (payload["opus_bitrate_kbps"] as? NSNumber)?.intValue {
                 opusBitrateKbps = String(bRate)
-            }
-            var audioSessionDirty = false
-            if let outEng = payload["audio_output_engine"] as? String, outEng != outputEngineMode {
-                outputEngineMode = outEng
-                audioSessionDirty = true
-            }
-            if let fx = payload["enable_audio_effects"] as? Bool {
-                enableAudioEffects = fx
-            }
-            if let excl = payload["exclusive_audio_mode"] as? String, excl != exclusiveAudioMode {
-                exclusiveAudioMode = excl
-                audioSessionDirty = true
-            }
-            if audioSessionDirty {
-                applyAudioSessionMode()
-            }
-            if let disc = payload["stop_on_headset_disconnect"] as? Bool {
-                stopOnHeadsetDisconnect = disc
             }
             if let pcStreaming = payload["pc_streaming"] as? Bool, pcStreaming && !isAudioPlaying {
                 statusMessage = "PC is streaming — Tap Start Speaker Player"
@@ -2946,7 +2982,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6.0
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.3"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.4.0"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
         request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")

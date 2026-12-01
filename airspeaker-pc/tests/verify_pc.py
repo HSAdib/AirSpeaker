@@ -2150,6 +2150,68 @@ class RegressionFixesTest(unittest.TestCase):
         self.assertIn('universal_apply_tx', ass_text)
         self.assertNotIn('eq_state', ass_text)
 
+    # 8. v1.4.0: no double attenuation, announce IPs, no stale phone hardware sync, read(0) guard
+    def test_v140_no_double_attenuation_virtual_route_and_announce_ips(self):
+        import json
+        from unittest.mock import MagicMock, patch
+        import network
+        import ui
+        import version
+
+        self.assertEqual(version.APP_VERSION, "1.4.0")
+
+        # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
+        with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
+            cl = network.ControlListener()
+            payload = json.loads(cl._build_announce_payload().decode("utf-8"))
+            self.assertIsInstance(payload.get("ips"), list)
+            self.assertIn("192.168.1.50", payload["ips"])
+
+        # (b) _get_current_config() in ui.py does NOT include phone-local hardware fields
+        fake_self = MagicMock()
+        fake_self._session_id = 123
+        fake_self._config_rev = 4
+        fake_self._party_streaming = False
+        fake_self._party_view_state = "CHOOSER"
+        fake_self._streaming = True
+        fake_self._play_selected_server_ip = None
+        fake_self._party_joined_active = False
+        fake_self._normal_streaming = True
+        fake_self.direction_var.get.return_value = "PC_TO_PHONE"
+        fake_self.audio_profile_var.get.return_value = "BALANCED"
+        fake_self.codec_var.get.return_value = 0
+        fake_self.bitrate_var.get.return_value = "192"
+        fake_self.frame_ms_var.get.return_value = "5"
+        fake_self.buffer_mode_var.get.return_value = "AUTO"
+        fake_self.custom_buffer_var.get.return_value = 30
+        fake_self.volume_gain_var.get.return_value = 1.0
+        fake_self.muted_var.get.return_value = False
+        fake_self._get_all_target_ips.return_value = []
+        cfg = ui.AirSpeakerApp._get_current_config(fake_self)
+        self.assertNotIn("audio_output_engine", cfg)
+        self.assertNotIn("enable_audio_effects", cfg)
+        self.assertNotIn("exclusive_audio_mode", cfg)
+        self.assertNotIn("stop_on_headset_disconnect", cfg)
+
+        # (c) _apply_os_volume_state((0.0, True)) while streaming without virtual speaker
+        #     does NOT mute muted_var or zero volume_gain_var
+        os_self = MagicMock()
+        os_self._streaming = True
+        os_self.use_virtual_speaker_var.get.return_value = False
+        os_self._last_os_vol = 1.0
+        os_self._last_os_mute = False
+        os_self.muted_var.get.return_value = False
+        os_self.volume_gain_var.get.return_value = 1.0
+        os_self._phone_receiver = None
+        os_self._party_join_receiver = None
+        ui.AirSpeakerApp._apply_os_volume_state(os_self, (0.0, True))
+        os_self.muted_var.set.assert_not_called()
+        os_self.volume_gain_var.set.assert_not_called()
+
+        # (d) AudioCapture source code never calls .read(0)
+        cap_src = (_ROOT / "src" / "audio_capture.py").read_text(encoding="utf-8")
+        self.assertNotIn(".read(0)", cap_src)
+
 
 def main() -> None:
     print("=" * 60)

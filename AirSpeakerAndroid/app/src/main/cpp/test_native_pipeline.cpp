@@ -961,6 +961,31 @@ void testBluetoothReorderHoldNoFalseLoss() {
     TEST_PASS("testBluetoothReorderHoldNoFalseLoss");
 }
 
+void testJitterBufferStartOrderAndFastPps() {
+    JitterBuffer jb;
+    jb.start();
+    jb.onRouteChanged(true, 960);
+
+    // Push packets (5ms each = 240 frames) and verify immediate non-zero PPS + BT burst sizing
+    for (uint32_t seq = 1; seq <= 30; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+        if (seq == 1) {
+            TEST_ASSERT(jb.getStatsSnapshot().rxPacketsPerSecond > 0, "First packet must immediately report rxPacketsPerSecond > 0");
+        }
+    }
+
+    // Process packets until ring fills up to BT lowWaterFrames (>= 1920)
+    for (int i = 0; i < 40; ++i) {
+        jb.processPacketsForTest();
+    }
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 1920,
+                "start() before onRouteChanged(true, 960) must preserve BT lowWaterFrames >= 1920");
+
+    jb.stop();
+    TEST_PASS("testJitterBufferStartOrderAndFastPps");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -969,6 +994,7 @@ void runJitterBufferTests() {
     testDriftTrimming();
     testBluetoothLargeBurstNoStarvation();
     testBluetoothReorderHoldNoFalseLoss();
+    testJitterBufferStartOrderAndFastPps();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

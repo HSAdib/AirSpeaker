@@ -319,32 +319,56 @@ class UDPSender:
             self._codec = codec
             self._frame_ms = frame_ms
 
+    @staticmethod
+    def _matching_adapter_ip(target_ip: str) -> Optional[str]:
+        t = (target_ip or "").strip()
+        if not t or t in ("0.0.0.0", "255.255.255.255") or t.startswith("127."):
+            return None
+        parts = t.split(".")
+        if len(parts) != 4:
+            return None
+        prefix = ".".join(parts[:3]) + "."
+        try:
+            for a in list_real_adapters():
+                ip = (a.get("ip") or "").strip()
+                if a.get("is_up") and ip.startswith(prefix):
+                    return ip
+        except Exception:
+            pass
+        return None
+
+    def _create_sender_socket(self, target_ip: str) -> socket.socket:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        _disable_win_udp_connreset(sock)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, 0xB8)
+        except Exception:
+            pass
+        matched_ip = self._matching_adapter_ip(target_ip)
+        if matched_ip:
+            try:
+                sock.bind((matched_ip, 0))
+                logger.info("UDPSender bound to matching /24 adapter %s for target %s", matched_ip, target_ip)
+            except Exception:
+                pass
+        return sock
+
     def start(self) -> None:
         if self._running:
             return
         self._tx_eq_dsp.reset()
         self._running = True
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        _disable_win_udp_connreset(self._sock)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        try:
-            self._sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, 0xB8)
-        except Exception:
-            pass
-
         with self._lock:
             target_ip = self._target_ip
-
-        # Leave unbound (0.0.0.0) so the OS kernel routes UDP 5004 packets
-        # over the exact same interface and route as UDP 5005 control packets.
-        logger.info("UDPSender left unbound (0.0.0.0) for OS routing to %s", target_ip)
+        self._sock = self._create_sender_socket(target_ip)
 
         self._thread = threading.Thread(
             target=self._run, name="UDPSender", daemon=True
         )
         self._thread.start()
-        logger.info("UDPSender started")
+        logger.info("UDPSender started (target=%s)", target_ip)
 
     def clear_primary_target(self) -> None:
         """Clear primary unicast streaming target while keeping any party targets intact."""
@@ -358,11 +382,18 @@ class UDPSender:
             old_ip = self._target_ip
             self._target_ip = target_ip
             self._target_port = target_port
-            if self._sock:
+            if self._running:
+                old_sock = self._sock
                 try:
-                    self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    self._sock = self._create_sender_socket(target_ip)
                 except Exception:
-                    pass
+                    self._sock = old_sock
+                    old_sock = None
+                if old_sock is not None:
+                    try:
+                        old_sock.close()
+                    except Exception:
+                        pass
         logger.info("UDPSender target updated to %s:%d (was %s)", target_ip, target_port, old_ip)
 
     def set_codec_and_bitrate(self, codec: int, bitrate_bps: int, frame_ms: int) -> None:
@@ -702,6 +733,7 @@ class ControlListener:
             "app": "AirSpeakerPC",
             "version": 1,
             "pc_name": socket.gethostname(),
+            "ips": [a["ip"] for a in list_real_adapters() if a.get("is_up") and a.get("ip")],
             "serving": bool(self._serving),
             "playing": bool(self._playing),
             "audio_port": int(self._listen_port),

@@ -288,13 +288,20 @@ class AudioStreamService : Service() {
                         audioTrackInstance = track
                     }
 
-                    // Wait until real decoded audio is available in the ring buffer before calling track.play()
+                    // Wait briefly for decoded PCM frames before calling track.play()
+                    // Cap wait threshold at minOf(framesPerBlock, 480) so wired/BT transitions can never deadlock
+                    val readyThresholdFrames = minOf(framesPerBlock, 480).toLong()
+                    var waitedMs = 0L
                     while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         val adv = AudioNative.getAdvancedStats()
-                        if (adv.pcmRingAvailableFrames >= framesPerBlock) {
+                        if (adv.pcmRingAvailableFrames >= readyThresholdFrames) {
+                            break
+                        }
+                        if (adv.pcmRingAvailableFrames > 0L && waitedMs >= 150L) {
                             break
                         }
                         Thread.sleep(5)
+                        waitedMs += 5L
                     }
                     if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming || Thread.currentThread().isInterrupted) {
                         return@Thread
@@ -314,12 +321,7 @@ class AudioStreamService : Service() {
                             Thread.sleep(10)
                             continue
                         }
-                        val adv = AudioNative.getAdvancedStats()
-                        val st = AudioNative.getStats()
-                        if (adv.pcmRingAvailableFrames == 0L && st.rxPps == 0) {
-                            Thread.sleep(10)
-                            continue
-                        }
+                        // Always read directly from native engine (zero-fills cleanly on underrun; zero extra JNI/mutex overhead)
                         val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered > 0) {
                             if (needsFadeIn) {
@@ -373,7 +375,7 @@ class AudioStreamService : Service() {
                                 written += w
                             }
                         } else {
-                            Thread.sleep(2)
+                            Thread.sleep(5)
                         }
                     }
                 } catch (_: InterruptedException) {
@@ -428,7 +430,24 @@ class AudioStreamService : Service() {
         }
     }
 
+    fun updateLocalFocusAndHeadsetPrefs(exclusiveMode: String, stopOnDisconnect: Boolean) {
+        val oldMode = exclusiveAudioMode
+        exclusiveAudioMode = exclusiveMode
+        stopOnHeadsetDisconnect = stopOnDisconnect
+        getSharedPreferences("airspeaker_prefs", Context.MODE_PRIVATE).edit()
+            .putString("exclusive_audio_mode", exclusiveMode)
+            .putBoolean("stop_on_headset_disconnect", stopOnDisconnect)
+            .apply()
+        if (oldMode != exclusiveAudioMode && isStreaming) {
+            requestAudioFocus()
+        }
+    }
+
     fun updateOutputEngineLive(engineName: String, fxEnabled: Boolean) {
+        getSharedPreferences("airspeaker_prefs", Context.MODE_PRIVATE).edit()
+            .putString("audio_output_engine", engineName)
+            .putBoolean("enable_audio_effects", fxEnabled)
+            .apply()
         if (audioOutputEngine == engineName && enableAudioEffects == fxEnabled) return
         audioOutputEngine = engineName
         enableAudioEffects = fxEnabled
@@ -588,6 +607,11 @@ class AudioStreamService : Service() {
             ContextCompat.RECEIVER_EXPORTED
         )
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, serviceHandler)
+        val appPrefs = getSharedPreferences("airspeaker_prefs", Context.MODE_PRIVATE)
+        audioOutputEngine = appPrefs.getString("audio_output_engine", "OBOE_LOW_LATENCY") ?: "OBOE_LOW_LATENCY"
+        enableAudioEffects = appPrefs.getBoolean("enable_audio_effects", false)
+        exclusiveAudioMode = appPrefs.getString("exclusive_audio_mode", "MIX_WITH_OTHERS") ?: "MIX_WITH_OTHERS"
+        stopOnHeadsetDisconnect = appPrefs.getBoolean("stop_on_headset_disconnect", false)
         loadSavedEqIntoNative()
         syncBluetoothRouteToNative(force = true)
     }
@@ -717,18 +741,35 @@ class AudioStreamService : Service() {
         acquireLocks()
 
         val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-        val started = if (AudioNative.isNativeLoaded) {
+        var effectiveNeedTrack = needTrack
+        var started = if (AudioNative.isNativeLoaded) {
             AudioNative.nativeSetLowLatencyMode(lowLatency)
             AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
-            AudioNative.nativeSetUseExternalOutput(needTrack)
+            AudioNative.nativeSetUseExternalOutput(effectiveNeedTrack)
             AudioNative.nativeOnAudioRouteChanged(btConnected)
             AudioNative.nativeStart(port)
         } else {
             false
         }
-        Log.d(TAG, "nativeStart result: $started on port $port (needTrack=$needTrack, bt=$btConnected)")
+        // Automatic fallback: if Oboe fails to open/start on this device, fall back cleanly to AudioTrack
+        if (!started && !effectiveNeedTrack && AudioNative.isNativeLoaded) {
+            Log.w(TAG, "Oboe nativeStart failed on port $port — falling back automatically to AudioTrack")
+            effectiveNeedTrack = true
+            activeBackendLabel = if (btConnected) "BT • AudioTrack" else "AudioTrack (Fallback)"
+            AudioNative.nativeSetUseExternalOutput(true)
+            AudioNative.nativeOnAudioRouteChanged(btConnected)
+            started = AudioNative.nativeStart(port)
+        }
+        Log.d(TAG, "nativeStart result: $started on port $port (needTrack=$effectiveNeedTrack, bt=$btConnected)")
         if (!started) {
             Log.e(TAG, "Failed to start native audio engine on port $port")
+            serviceHandler.post {
+                android.widget.Toast.makeText(
+                    this,
+                    "Failed to start audio player on UDP port $port",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
             isStreaming = false
             releaseAudioFocus()
             if (!isServing) {
@@ -743,7 +784,7 @@ class AudioStreamService : Service() {
         }
 
         loadSavedEqIntoNative()
-        if (needTrack) {
+        if (effectiveNeedTrack) {
             startAudioTrackOutput()
         }
 
@@ -1009,41 +1050,6 @@ class AudioStreamService : Service() {
                     }
                 }
                 applyEffectiveMuteAndGain()
-            }
-            if (json.has("exclusive_audio_mode")) {
-                val oldMode = exclusiveAudioMode
-                exclusiveAudioMode = json.getString("exclusive_audio_mode")
-                if (oldMode != exclusiveAudioMode && isStreaming) {
-                    requestAudioFocus()
-                }
-            }
-            if (json.has("stop_on_headset_disconnect")) {
-                stopOnHeadsetDisconnect = json.getBoolean("stop_on_headset_disconnect")
-            }
-            val oldEngine = audioOutputEngine
-            val oldFx = enableAudioEffects
-            if (json.has("audio_output_engine")) {
-                audioOutputEngine = json.getString("audio_output_engine")
-            }
-            if (json.has("enable_audio_effects")) {
-                enableAudioEffects = json.getBoolean("enable_audio_effects")
-            }
-            if (oldEngine != audioOutputEngine || oldFx != enableAudioEffects) {
-                if (isStreaming) {
-                    val newEng = audioOutputEngine
-                    val newFx = enableAudioEffects
-                    audioOutputEngine = oldEngine
-                    enableAudioEffects = oldFx
-                    updateOutputEngineLive(newEng, newFx)
-                } else {
-                    val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-                    if (AudioNative.isNativeLoaded) {
-                        AudioNative.nativeSetLowLatencyMode(lowLatency)
-                        AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
-                    }
-                }
-                updateAudioEffects()
-                serviceHandler.postDelayed({ updateAudioEffects() }, 280L)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error applying CONFIG_SYNC in service", e)

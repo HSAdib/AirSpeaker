@@ -58,6 +58,9 @@ void JitterBuffer::reset() {
     mTotalRxPackets.store(0, std::memory_order_relaxed);
     mRxPacketsInterval.store(0, std::memory_order_relaxed);
     mCurrentRxPps.store(0, std::memory_order_relaxed);
+    int64_t resetNowMs = getNowMs();
+    mLastPpsCalcTimeMs.store(resetNowMs, std::memory_order_relaxed);
+    mLastPacketRecvTimeMs.store(resetNowMs, std::memory_order_relaxed);
     mLateCount.store(0, std::memory_order_relaxed);
     mDuplicatePackets.store(0, std::memory_order_relaxed);
     mPacketQueueOverflowDrops.store(0, std::memory_order_relaxed);
@@ -99,15 +102,17 @@ void JitterBuffer::pushPacket(const AudioPacket& packet) {
     int64_t prevRecvMs = mLastPacketRecvTimeMs.exchange(nowMs, std::memory_order_relaxed);
     int64_t gapSinceLastPacketMs = (prevRecvMs > 0) ? (nowMs - prevRecvMs) : 0;
 
-    // Calculate packets-per-second (PPS) atomically
+    // Calculate packets-per-second (PPS) atomically every 250ms
     mRxPacketsInterval.fetch_add(1, std::memory_order_relaxed);
     int64_t lastPpsMs = mLastPpsCalcTimeMs.load(std::memory_order_relaxed);
     int64_t elapsedMs = nowMs - lastPpsMs;
-    if (elapsedMs >= 1000) {
+    if (elapsedMs >= 250) {
         if (mLastPpsCalcTimeMs.compare_exchange_strong(lastPpsMs, nowMs, std::memory_order_relaxed)) {
             uint64_t count = mRxPacketsInterval.exchange(0, std::memory_order_relaxed);
             mCurrentRxPps.store((count * 1000) / std::max<int64_t>(1, elapsedMs), std::memory_order_relaxed);
         }
+    } else if (mCurrentRxPps.load(std::memory_order_relaxed) == 0) {
+        mCurrentRxPps.store(1, std::memory_order_relaxed);
     }
 
     // Packet insertion and bounded queue management
@@ -260,7 +265,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         }
         if (detectedFrames > 0) {
             mLastFrameSamplesPerCh = detectedFrames;
-            mPacketDurationMs.store((detectedFrames * 1000.0f) / static_cast<float>(sr), std::memory_order_relaxed);
+            mPacketDurationMs.store(
+                std::clamp((detectedFrames * 1000.0f) / static_cast<float>(sr), 2.5f, 60.0f),
+                std::memory_order_relaxed
+            );
         }
         mHasStarted = true;
     }
@@ -284,9 +292,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     // headroom in mPacketMap for Wi-Fi + Bluetooth 2.4GHz coexistence reordering.
     const size_t baseLowWaterFrames = btMode ? ((sampleRate * 40) / 1000) : ((sampleRate * 15) / 1000);
     const size_t burstSafeFrames = (obsFrames * 2) + (btMode ? 480 : 240);
+    const size_t minLowWaterFloor = btMode ? 1920 : 720;
     const size_t lowWaterFrames = std::clamp<size_t>(
         std::max(baseLowWaterFrames, burstSafeFrames),
-        480,
+        minLowWaterFloor,
         PcmRingBuffer::CAPACITY_FRAMES / 2
     );
     const size_t urgentDecodeFrames = btMode
@@ -304,15 +313,14 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
 
     float ringOccupiedMs = mPcmRingBuffer.getOccupiedMs(static_cast<int>(sampleRate));
     size_t packetQueueSize = mQueuedPacketCount.load(std::memory_order_relaxed);
-    float pktDurMs = std::max(1.0f, mPacketDurationMs.load(std::memory_order_relaxed));
+    float pktDurMs = std::clamp(mPacketDurationMs.load(std::memory_order_relaxed), 2.5f, 60.0f);
     float totalQueuedMs = (packetQueueSize * pktDurMs) + ringOccupiedMs;
 
     // Prebuffering: full target on startup, fast resume (<= 60ms / 100ms BT) after mid-stream Wi-Fi stall
     if (mIsPrebuffering) {
         float resumeCapMs = btMode ? 100.0f : 60.0f;
         float startThreshold = mHasPlayedAudio ? std::min(effectiveTargetMs, resumeCapMs) : effectiveTargetMs;
-        int minPackets = std::max(2, static_cast<int>(std::ceil(startThreshold / pktDurMs)));
-        if (totalQueuedMs < startThreshold || static_cast<int>(packetQueueSize) < minPackets) {
+        if (totalQueuedMs < startThreshold || packetQueueSize < 2) {
             return false;
         }
         const bool wasMidStream = mHasPlayedAudio;
@@ -416,7 +424,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                     total_frames = 0;
                 } else {
                     mLastFrameSamplesPerCh = frame_count;
-                    mPacketDurationMs.store((frame_count * 1000.0f) / mSampleRate.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    mPacketDurationMs.store(
+                        std::clamp((frame_count * 1000.0f) / static_cast<float>(std::max<int>(8000, mSampleRate.load(std::memory_order_relaxed))), 2.5f, 60.0f),
+                        std::memory_order_relaxed
+                    );
                     total_frames = frame_count;
 
                     if (pktChannels == 2) {
@@ -436,7 +447,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 int decoded = mOpusDecoder.decode(pkt.payload.data(), pkt.payload.size(), decoded_buf, max_frames, false);
                 if (decoded > 0) {
                     mLastFrameSamplesPerCh = decoded;
-                    mPacketDurationMs.store((decoded * 1000.0f) / mSampleRate.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    mPacketDurationMs.store(
+                        std::clamp((decoded * 1000.0f) / static_cast<float>(std::max<int>(8000, mSampleRate.load(std::memory_order_relaxed))), 2.5f, 60.0f),
+                        std::memory_order_relaxed
+                    );
                     total_frames = decoded;
                 } else {
                     total_frames = mLastFrameSamplesPerCh;

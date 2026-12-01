@@ -17,7 +17,8 @@ data class DiscoveredServer(
     val port: Int,
     val serving: Boolean,
     val platform: String,
-    val lastSeenMs: Long
+    val lastSeenMs: Long,
+    val allIps: List<String> = listOf(ip)
 )
 
 class ControlChannel(
@@ -253,7 +254,11 @@ class ControlChannel(
                                         val sDev = json.optString("device", "Phone Server")
                                         val sPort = json.optInt("audio_port", 5004)
                                         val sPlat = json.optString("platform", "android")
-                                        registerDiscoveredServer(senderIp, sDev, sPort, true, sPlat)
+                                        val ipsArr = json.optJSONArray("ips")
+                                        val extraIps = if (ipsArr != null) {
+                                            (0 until ipsArr.length()).mapNotNull { ipsArr.optString(it).takeIf { s -> s.isNotBlank() } }
+                                        } else emptyList()
+                                        registerDiscoveredServer(senderIp, sDev, sPort, true, sPlat, extraIps)
                                     } else if (discoveredServers[senderIp]?.platform != "pc") {
                                         if (discoveredServers.remove(senderIp) != null) {
                                             reconcileServers()
@@ -330,7 +335,11 @@ class ControlChannel(
                                     onPartyHostDiscovered?.invoke()
                                 }
                             } else {
-                                registerDiscoveredServer(senderIp, hostname, aPort, isServing, platform)
+                                val ipsArr = json.optJSONArray("ips")
+                                val extraIps = if (ipsArr != null) {
+                                    (0 until ipsArr.length()).mapNotNull { ipsArr.optString(it).takeIf { s -> s.isNotBlank() } }
+                                } else emptyList()
+                                registerDiscoveredServer(senderIp, hostname, aPort, isServing, platform, extraIps)
                                 if (json.has("is_party_host") || json.has("party_mode")) {
                                     if (discoveredPartyHosts.remove(senderIp) != null) {
                                         onPartyHostDiscovered?.invoke()
@@ -612,7 +621,10 @@ class ControlChannel(
             val cleanIp = ip?.trim().takeIf { !it.isNullOrBlank() && !isOwnLocalIp(it) }
             selectedServerIp = cleanIp
             isManualServerSelection = manual && cleanIp != null
-            AudioNative.safeSetAllowedSenderIp(cleanIp ?: "", requireMatch = true)
+            val allowedList = if (cleanIp != null) {
+                (listOf(cleanIp) + (discoveredServers[cleanIp]?.allIps ?: emptyList())).distinct()
+            } else emptyList()
+            AudioNative.safeSetAllowedSenderIp(allowedList.joinToString(","), requireMatch = true)
             if (cleanIp != null) {
                 lastKnownPcIp = cleanIp
             }
@@ -653,20 +665,35 @@ class ControlChannel(
             }
         }
 
-        fun registerDiscoveredServer(ip: String, hostname: String, port: Int, serving: Boolean, platform: String) {
+        fun registerDiscoveredServer(
+            ip: String,
+            hostname: String,
+            port: Int,
+            serving: Boolean,
+            platform: String,
+            extraIps: List<String> = emptyList()
+        ) {
             val cleanIp = ip.trim()
             if (cleanIp.isEmpty() || isOwnLocalIp(cleanIp)) return
             val now = android.os.SystemClock.elapsedRealtime()
             val existing = discoveredServers[cleanIp]
+            val mergedIps = (listOf(cleanIp) + extraIps + (existing?.allIps ?: emptyList()))
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !isOwnLocalIp(it) }
+                .distinct()
             val s = DiscoveredServer(
                 ip = cleanIp,
                 hostname = if (hostname.isNotBlank()) hostname else (existing?.hostname ?: "AirSpeaker Server"),
                 port = if (port > 0) port else (existing?.port ?: 5004),
                 serving = serving,
                 platform = if (platform.isNotBlank()) platform else (existing?.platform ?: "pc"),
-                lastSeenMs = now
+                lastSeenMs = now,
+                allIps = mergedIps
             )
             discoveredServers[cleanIp] = s
+            if (selectedServerIp == cleanIp) {
+                AudioNative.safeSetAllowedSenderIp(mergedIps.joinToString(","), requireMatch = true)
+            }
             reconcileServers()
         }
 

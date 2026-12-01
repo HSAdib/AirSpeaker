@@ -1873,9 +1873,30 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToggleServe.setOnClickListener { toggleServing() }
 
+        val appPrefs = getSharedPreferences("airspeaker_prefs", MODE_PRIVATE)
+        suppressSync = true
+        try {
+            val savedEngine = appPrefs.getString("audio_output_engine", "OBOE_LOW_LATENCY") ?: "OBOE_LOW_LATENCY"
+            if (savedEngine == "AUDIOTRACK_STANDARD") {
+                binding.rbEngineAudioTrack.isChecked = true
+            } else {
+                binding.rbEngineOboe.isChecked = true
+            }
+            binding.switchAudioFx.isChecked = appPrefs.getBoolean("enable_audio_effects", false)
+            when (appPrefs.getString("exclusive_audio_mode", "MIX_WITH_OTHERS")) {
+                "EXCLUSIVE" -> binding.rbFocusExclusive.isChecked = true
+                "ALWAYS_PLAY" -> binding.rbFocusAlways.isChecked = true
+                else -> binding.rbFocusMix.isChecked = true
+            }
+            binding.switchHeadsetDisconnect.isChecked = appPrefs.getBoolean("stop_on_headset_disconnect", false)
+        } finally {
+            suppressSync = false
+        }
+
         binding.rgOutputEngine.setOnCheckedChangeListener { _, checkedId ->
             if (!suppressSync) {
                 val engine = if (checkedId == R.id.rbEngineAudioTrack) "AUDIOTRACK_STANDARD" else "OBOE_LOW_LATENCY"
+                appPrefs.edit().putString("audio_output_engine", engine).apply()
                 AudioStreamService.instance?.updateOutputEngineLive(engine, binding.switchAudioFx.isChecked)
                 onLocalSettingChanged()
             }
@@ -1883,12 +1904,27 @@ class MainActivity : AppCompatActivity() {
         binding.switchAudioFx.setOnCheckedChangeListener { _, isChecked ->
             if (!suppressSync) {
                 val engine = if (binding.rbEngineAudioTrack.isChecked) "AUDIOTRACK_STANDARD" else "OBOE_LOW_LATENCY"
+                appPrefs.edit().putBoolean("enable_audio_effects", isChecked).apply()
                 AudioStreamService.instance?.updateOutputEngineLive(engine, isChecked)
                 onLocalSettingChanged()
             }
         }
-        binding.rgExclusiveMode.setOnCheckedChangeListener { _, _ -> if (!suppressSync) onLocalSettingChanged() }
-        binding.switchHeadsetDisconnect.setOnCheckedChangeListener { _, _ -> if (!suppressSync) onLocalSettingChanged() }
+        val persistFocusAndHeadset = {
+            val mode = when (binding.rgExclusiveMode.checkedRadioButtonId) {
+                R.id.rbFocusExclusive -> "EXCLUSIVE"
+                R.id.rbFocusAlways -> "ALWAYS_PLAY"
+                else -> "MIX_WITH_OTHERS"
+            }
+            val stopDisc = binding.switchHeadsetDisconnect.isChecked
+            appPrefs.edit()
+                .putString("exclusive_audio_mode", mode)
+                .putBoolean("stop_on_headset_disconnect", stopDisc)
+                .apply()
+            AudioStreamService.instance?.updateLocalFocusAndHeadsetPrefs(mode, stopDisc)
+            onLocalSettingChanged()
+        }
+        binding.rgExclusiveMode.setOnCheckedChangeListener { _, _ -> if (!suppressSync) persistFocusAndHeadset() }
+        binding.switchHeadsetDisconnect.setOnCheckedChangeListener { _, _ -> if (!suppressSync) persistFocusAndHeadset() }
 
         // Party Mode Tab Controls (3-State Chooser -> Host or Join -> Extend)
         binding.btnPartyChooseHost.setOnClickListener {
@@ -2255,7 +2291,11 @@ class MainActivity : AppCompatActivity() {
                     ).show()
                     return@setOnClickListener
                 }
-                AudioNative.safeSetAllowedSenderIp(lockedIp, requireMatch = true)
+                val allowedIps = (listOf(lockedIp) + (ControlChannel.discoveredServers[lockedIp]?.allIps ?: emptyList()))
+                    .distinct()
+                    .joinToString(",")
+                AudioNative.safeSetAllowedSenderIp(allowedIps, requireMatch = true)
+                AudioStreamService.setUserVolumeGain(binding.sliderGain.value)
                 isPartyJoinedActive = false
                 isPartyExtendedActive = false
                 isPartyHostBroadcastActive = false
@@ -2793,29 +2833,6 @@ class MainActivity : AppCompatActivity() {
                     selectTab(1)
                 }
             }
-            if (json.has("audio_output_engine")) {
-                if (json.getString("audio_output_engine") == "AUDIOTRACK_STANDARD") {
-                    binding.rbEngineAudioTrack.isChecked = true
-                } else {
-                    binding.rbEngineOboe.isChecked = true
-                }
-            }
-            if (json.has("enable_audio_effects")) {
-                binding.switchAudioFx.isChecked = json.getBoolean("enable_audio_effects")
-            }
-            if (json.has("exclusive_audio_mode")) {
-                when (json.getString("exclusive_audio_mode")) {
-                    "EXCLUSIVE" -> binding.rbFocusExclusive.isChecked = true
-                    "ALWAYS_PLAY" -> binding.rbFocusAlways.isChecked = true
-                    else -> binding.rbFocusMix.isChecked = true
-                }
-            }
-            if (json.has("stop_on_headset_disconnect")) {
-                binding.switchHeadsetDisconnect.isChecked = json.getBoolean("stop_on_headset_disconnect")
-            }
-
-            val lowLatency = binding.rbEngineOboe.isChecked && !binding.switchAudioFx.isChecked
-            AudioNative.safeSetLowLatencyMode(lowLatency)
 
             if (json.has("pc_streaming")) {
                 pcStreamingHintActive = json.optBoolean("pc_streaming", false)

@@ -48,6 +48,9 @@ bool NativeAudioEngine::start(int audio_port, bool useExternalOutput) {
 
     int reuse = 1;
     setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#ifdef SO_REUSEPORT
+    setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
+#endif
 
     struct timeval tv{};
     tv.tv_sec = 0;
@@ -67,6 +70,14 @@ bool NativeAudioEngine::start(int audio_port, bool useExternalOutput) {
     }
     mSocketFd.store(sockfd, std::memory_order_release);
 
+    mAudioEqMix = 0.0;
+    mLimiterEnv = 0.0;
+    mAudioEqPreamp = 1.0;
+    mEqResetPending.store(false, std::memory_order_relaxed);
+
+    // Start JitterBuffer BEFORE configuring route/burst so reset() never wipes observed burst size
+    mJitterBuffer.start();
+
     if (!useExternalOutput) {
         if (!openOboeStream()) {
             LOGE("Failed to open Oboe stream");
@@ -81,11 +92,6 @@ bool NativeAudioEngine::start(int audio_port, bool useExternalOutput) {
              static_cast<int>(isBt));
     }
 
-    mAudioEqMix = 0.0;
-    mLimiterEnv = 0.0;
-    mAudioEqPreamp = 1.0;
-    mEqResetPending.store(false, std::memory_order_relaxed);
-    mJitterBuffer.start();
     mIsRunning.store(true, std::memory_order_release);
 
     try {
@@ -167,7 +173,6 @@ void NativeAudioEngine::stop() {
 
 bool NativeAudioEngine::openOboeStream() {
     std::lock_guard<std::mutex> lock(mStreamMutex);
-    const bool effectsEnabled = mEnableAudioEffects.load(std::memory_order_relaxed);
     const bool btActive = mBluetoothRouteActive.load(std::memory_order_acquire);
 
     auto tryOpen = [&](oboe::SharingMode sharing, oboe::PerformanceMode perf, oboe::AudioApi api = oboe::AudioApi::Unspecified) -> bool {
@@ -184,15 +189,12 @@ bool NativeAudioEngine::openOboeStream() {
             ->setContentType(oboe::ContentType::Music)
             ->setPerformanceMode(perf)
             ->setSharingMode(sharing)
+            ->setSessionId(oboe::SessionId::Allocate)
             ->setDataCallback(this)
             ->setErrorCallback(this);
 
         if (api != oboe::AudioApi::Unspecified) {
             builder.setAudioApi(api);
-        }
-
-        if (sharing == oboe::SharingMode::Shared || effectsEnabled) {
-            builder.setSessionId(oboe::SessionId::Allocate);
         }
 
         oboe::Result result = builder.openStream(mAudioStream);
@@ -206,7 +208,7 @@ bool NativeAudioEngine::openOboeStream() {
 
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
-        int32_t targetStreamFrames = btActive ? std::max(burst * 4, 3840) : (burst * 2);
+        int32_t targetStreamFrames = btActive ? std::max(burst * 4, 3840) : std::max(burst * 2, 480);
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }
@@ -230,27 +232,22 @@ bool NativeAudioEngine::openOboeStream() {
     };
 
     if (btActive) {
-        // Bluetooth A2DP/BLE: force OpenSLES first for reliable AudioFlinger A2DP HAL mixing,
-        // fallback to Unspecified if OpenSLES fails.
         if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None, oboe::AudioApi::OpenSLES)) {
             return true;
         }
         return tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None, oboe::AudioApi::Unspecified);
     }
 
-    if (mLowLatencyMode.load(std::memory_order_relaxed) && !effectsEnabled) {
-        if (tryOpen(oboe::SharingMode::Exclusive, oboe::PerformanceMode::LowLatency)) {
-            return true;
-        }
-        if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::LowLatency)) {
-            return true;
-        }
-    } else if (mLowLatencyMode.load(std::memory_order_relaxed) && effectsEnabled) {
-        if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::LowLatency)) {
+    // Never use SharingMode::Exclusive (silent MMAP bug on Android 14-17 HALs & breaks MIX_WITH_OTHERS).
+    if (mLowLatencyMode.load(std::memory_order_relaxed)) {
+        if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::LowLatency, oboe::AudioApi::Unspecified)) {
             return true;
         }
     }
-    return tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None);
+    if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None, oboe::AudioApi::Unspecified)) {
+        return true;
+    }
+    return tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None, oboe::AudioApi::OpenSLES);
 }
 
 bool NativeAudioEngine::startOboeStream() {
@@ -559,9 +556,26 @@ void NativeAudioEngine::socketReceiverLoop() {
             continue;
         }
 
-        uint32_t allowedIpv4 = mAllowedSenderIpv4.load(std::memory_order_acquire);
-        if (allowedIpv4 != 0) {
-            if (client_addr.sin_addr.s_addr != allowedIpv4) {
+        const size_t allowedCount = mAllowedSenderCount.load(std::memory_order_acquire);
+        if (allowedCount > 0) {
+            bool matched = false;
+            const uint32_t srcIp = client_addr.sin_addr.s_addr;
+            for (size_t i = 0; i < allowedCount && i < MAX_ALLOWED_SENDER_IPS; ++i) {
+                if (mAllowedSenderIpv4List[i].load(std::memory_order_relaxed) == srcIp) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                int64_t lastLog = mLastIpDropLogMs.load(std::memory_order_relaxed);
+                if (nowMs - lastLog > 2000 && mLastIpDropLogMs.compare_exchange_strong(lastLog, nowMs, std::memory_order_relaxed)) {
+                    char droppedIp[INET_ADDRSTRLEN] = {0};
+                    inet_ntop(AF_INET, &(client_addr.sin_addr), droppedIp, INET_ADDRSTRLEN);
+                    LOGW("Dropped UDP 5004 audio from %s (not in allowed sender whitelist: %s)",
+                         droppedIp, getAllowedSenderIp().c_str());
+                }
                 continue;
             }
         } else if (mRequireAllowedSender.load(std::memory_order_acquire)) {
@@ -834,19 +848,54 @@ std::string NativeAudioEngine::getSenderIp() {
 void NativeAudioEngine::setAllowedSenderIp(const std::string& ip, bool requireMatch) {
     std::lock_guard<std::mutex> lock(mAllowedSenderMutex);
     mRequireAllowedSender.store(requireMatch, std::memory_order_release);
-    if (ip.empty() || ip == "0.0.0.0" || ip == "255.255.255.255") {
-        mAllowedSenderIp.clear();
-        mAllowedSenderIpv4.store(0, std::memory_order_release);
+    mAllowedSenderCount.store(0, std::memory_order_release);
+    mAllowedSenderIp.clear();
+
+    if (ip.empty()) {
         return;
     }
-    struct in_addr addr{};
-    if (inet_pton(AF_INET, ip.c_str(), &addr) == 1) {
-        mAllowedSenderIp = ip;
-        mAllowedSenderIpv4.store(addr.s_addr, std::memory_order_release);
-        LOGI("Source-IP audio filter locked to %s (requireMatch=%d)", ip.c_str(), static_cast<int>(requireMatch));
-    } else {
-        mAllowedSenderIp.clear();
-        mAllowedSenderIpv4.store(0, std::memory_order_release);
+
+    size_t count = 0;
+    std::string normalized;
+    size_t start = 0;
+    while (start <= ip.size() && count < MAX_ALLOWED_SENDER_IPS) {
+        size_t comma = ip.find(',', start);
+        std::string token = (comma == std::string::npos)
+            ? ip.substr(start)
+            : ip.substr(start, comma - start);
+        // Trim ASCII whitespace
+        size_t first = token.find_first_not_of(" \t\r\n");
+        size_t last = token.find_last_not_of(" \t\r\n");
+        if (first != std::string::npos) {
+            token = token.substr(first, last - first + 1);
+            if (!token.empty() && token != "0.0.0.0" && token != "255.255.255.255") {
+                struct in_addr addr{};
+                if (inet_pton(AF_INET, token.c_str(), &addr) == 1) {
+                    bool dup = false;
+                    for (size_t i = 0; i < count; ++i) {
+                        if (mAllowedSenderIpv4List[i].load(std::memory_order_relaxed) == addr.s_addr) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        mAllowedSenderIpv4List[count].store(addr.s_addr, std::memory_order_relaxed);
+                        ++count;
+                        if (!normalized.empty()) normalized += ",";
+                        normalized += token;
+                    }
+                }
+            }
+        }
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+
+    mAllowedSenderIp = normalized;
+    mAllowedSenderCount.store(count, std::memory_order_release);
+    if (count > 0) {
+        LOGI("Source-IP audio filter locked to [%s] (%zu IP(s), requireMatch=%d)",
+             mAllowedSenderIp.c_str(), count, static_cast<int>(requireMatch));
     }
 }
 
