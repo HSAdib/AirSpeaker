@@ -1,8 +1,8 @@
 """
-ui.py — Modern Tkinter-based GUI for AirSpeaker PC.
+ui.py — Modern Dark Studio GUI for AirSpeaker Desktop.
 
-Theme: Dark mode, Consolas font.
-Tabs: PLAY | SERVE | PARTY | SETTINGS | VIRTUAL DEVICE
+Theme: Dark Studio (#0F131A / #171C26 / #5B9CF6 / #3DD68C).
+Tabs: Play | Serve | Party | Settings.
 """
 
 import collections
@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import webbrowser
 
+_IS_WIN = sys.platform.startswith("win")
 _IS_MAC = (sys.platform == "darwin")
 _IS_LINUX = sys.platform.startswith("linux")
 _HOST_LABEL = "Mac" if _IS_MAC else ("Linux" if _IS_LINUX else "PC")
@@ -61,8 +62,6 @@ from virtual_device import (
     open_app_volume_settings,
     open_classic_sound_control_panel,
     remove_airspeaker_virtual_device,
-    set_virtual_device_friendly_name,
-    download_and_install_vbcable,
 )
 from config import save
 
@@ -98,28 +97,28 @@ except Exception:
 
 
 # ---------------------------------------------------------------------------
-# Color / font constants (Material 3 Dark Tonal)
+# Color / font constants (Unified Dark Studio)
 # ---------------------------------------------------------------------------
-BG = "#101318"              # M3 Surface / Background
-PANEL_BG = "#1B2029"        # M3 Surface Container
-CARD_BG = "#1E242E"         # M3 Elevated Tonal Card
-INPUT_BG = "#262D39"        # M3 Surface Container High
-BORDER_COL = "#2E3646"      # M3 Outline Variant
-FG = "#E3E6EE"              # M3 On Surface
-FG_MUTED = "#9BA3B4"        # M3 On Surface Variant
-PRIMARY = "#A8C7FA"         # M3 Primary
-PRIMARY_BG = "#0842A0"      # M3 Primary Container
-PRIMARY_FG = "#D3E3FD"      # M3 On Primary Container
-ACCENT = "#7BDCA8"          # M3 Tertiary (Active / Connected)
-ACCENT_BG = "#0D462F"       # M3 Tertiary Container
-ACCENT_FG = "#A6F4C5"       # M3 On Tertiary Container
-WARN = "#FFB74D"            # M3 Warning
-ERROR = "#F2B8B5"           # M3 Error (Readable on dark)
-ERROR_COLOR = "#FFDAD6"     # M3 On Error Container
-ERROR_BG = "#93000A"        # M3 Error Container
-SUCCESS = "#7BDCA8"         # M3 Tertiary / Success
-SUCCESS_BG = "#0D462F"      # M3 Tertiary Container / Success BG
-BTN_BG = "#262D39"          # M3 Surface Container High
+BG = "#0F131A"              # Deep Studio Canvas
+PANEL_BG = "#141922"        # Subtle Inner Surface
+CARD_BG = "#171C26"         # Elevated Card Surface
+INPUT_BG = "#1E2533"        # Interactive Surface / Input
+BORDER_COL = "#262F3F"      # Crisp 1px Card Border
+FG = "#EEF2F8"              # Primary Text
+FG_MUTED = "#8E9BB0"        # Secondary / Muted Text
+PRIMARY = "#5B9CF6"         # Primary Brand Accent Blue
+PRIMARY_BG = "#1B3358"      # Primary Tinted Container
+PRIMARY_FG = "#DCEAFF"      # Text on Primary Container
+ACCENT = "#3DD68C"          # Live / Active Studio Green
+ACCENT_BG = "#123828"       # Active Green Container
+ACCENT_FG = "#9CF0C4"       # Text on Active Green Container
+WARN = "#F5B849"            # Warning Amber
+ERROR = "#F26D6D"           # Stop / Error Coral Red
+ERROR_COLOR = "#F26D6D"     # Text on Error State
+ERROR_BG = "#3E1B20"        # Stop / Error Container
+SUCCESS = "#3DD68C"         # Live / Success Green
+SUCCESS_BG = "#123828"      # Success Container
+BTN_BG = "#1E2533"          # Secondary Action Button
 
 _UI_FAMILY = "SF Pro Text" if sys.platform == "darwin" else ("Ubuntu" if sys.platform.startswith("linux") else "Segoe UI")
 _MONO_FAMILY = "Menlo" if sys.platform == "darwin" else ("DejaVu Sans Mono" if sys.platform.startswith("linux") else "Consolas")
@@ -127,6 +126,11 @@ FONT_MONO = (_UI_FAMILY, 10)
 FONT_MONO_BOLD = (_UI_FAMILY, 10, "bold")
 FONT_MONO_LG = (_UI_FAMILY, 12, "bold")
 FONT_MONO_SM = (_UI_FAMILY, 9)
+FONT_UI_TITLE = (_UI_FAMILY, 13, "bold")
+FONT_UI_XS = (_UI_FAMILY, 8, "bold")
+FONT_METRIC = (_MONO_FAMILY, 10)
+FONT_METRIC_BOLD = (_MONO_FAMILY, 10, "bold")
+FONT_METRIC_SM = (_MONO_FAMILY, 9)
 
 
 def _make_tray_image(size: int = 64) -> Optional["Image.Image"]:
@@ -357,6 +361,15 @@ class AirSpeakerApp:
         self._party_join_receiver: Optional[AudioReceiver] = None
         self._party_join_rx_pps = 0
         self._play_active: bool = False
+        self._virt_provisioning_inflight: bool = False
+        self._pending_serve_start_as_party: Optional[bool] = None
+        self._tab_pill_buttons: Dict[str, StudioButton] = {}
+        self._settings_advanced_open: bool = False
+        self._party_kick_buttons: Dict[str, StudioButton] = {}
+        self._party_joiners_container: Optional[tk.Frame] = None
+        self._party_hosts_container: Optional[tk.Frame] = None
+        self._party_empty_hosts_lbl: Optional[tk.Label] = None
+        self._party_empty_joiners_lbl: Optional[tk.Label] = None
 
         # Audio threads & engines
         self._audio_capture: Optional[AudioCapture] = None
@@ -406,32 +419,52 @@ class AirSpeakerApp:
         self._refresh_pc_outputs()
         self._check_virtual_device_status()
 
-    def _build_target_buffer_card(self, parent: tk.Misc, title: str = " Target Buffer & Stability Presets ") -> tk.LabelFrame:
-        bf = tk.LabelFrame(parent, text=title, bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=2)
-        buf_box = tk.Frame(bf, bg=BG)
-        buf_box.pack(fill="x", padx=4, pady=1)
-        for text, val in [("20ms (Low)", "LOW"), ("40ms (Med)", "MEDIUM"), ("80ms (High)", "HIGH"), ("Auto", "AUTO"), ("Custom", "CUSTOM")]:
+    def _make_card(
+        self,
+        parent: tk.Misc,
+        title: Optional[str] = None,
+        accent: str = FG_MUTED,
+        padx: int = 12,
+        pady: int = 8,
+        bg: str = CARD_BG,
+    ) -> tk.Frame:
+        card = tk.Frame(
+            parent, bg=bg, highlightbackground=BORDER_COL,
+            highlightthickness=1, bd=0, padx=padx, pady=pady,
+        )
+        if title:
+            tk.Label(
+                card, text=title.upper(), bg=bg, fg=accent,
+                font=FONT_UI_XS, anchor="w",
+            ).pack(fill="x", pady=(0, 6))
+        return card
+
+    def _build_target_buffer_card(self, parent: tk.Misc, title: str = "Buffer & Stability") -> tk.Frame:
+        bf = self._make_card(parent, title=title, accent=PRIMARY, padx=12, pady=8)
+        buf_box = tk.Frame(bf, bg=CARD_BG)
+        buf_box.pack(fill="x", pady=(0, 4))
+        for text, val in [("20 ms", "LOW"), ("40 ms", "MEDIUM"), ("80 ms", "HIGH"), ("Auto", "AUTO"), ("Custom", "CUSTOM")]:
             tk.Radiobutton(
                 buf_box, text=text, variable=self.buffer_mode_var, value=val,
-                bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
-                activebackground=BG, activeforeground=ACCENT,
+                bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
+                activebackground=CARD_BG, activeforeground=PRIMARY,
                 command=self._on_buffer_mode_changed
-            ).pack(side="left", padx=(2, 4))
+            ).pack(side="left", padx=(0, 10))
 
-        custom_row = tk.Frame(bf, bg=BG)
-        custom_row.pack(fill="x", padx=4, pady=(1, 2))
-        tk.Label(custom_row, text="Target Buffer:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        custom_row = tk.Frame(bf, bg=CARD_BG)
+        custom_row.pack(fill="x", pady=(2, 0))
+        tk.Label(custom_row, text="Target Delay", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
         sc = tk.Scale(
             custom_row, from_=10.0, to=200.0, resolution=2.5, orient="horizontal",
             variable=self.custom_buffer_var, showvalue=False,
-            bg=BG, fg=FG, troughcolor=INPUT_BG, highlightthickness=0, bd=0, length=170,
+            bg=CARD_BG, fg=PRIMARY, troughcolor=INPUT_BG, highlightthickness=0, bd=0, length=210,
             command=self._on_buffer_slider_changed
         )
         sc.bind("<ButtonPress-1>", self._on_slider_press)
         sc.bind("<ButtonRelease-1>", self._on_buffer_slider_release)
-        sc.pack(side="left", padx=4)
-        lbl = tk.Label(custom_row, text=f"{self.custom_buffer_var.get():.1f} ms", bg=BG, fg=ACCENT, font=FONT_MONO_SM)
-        lbl.pack(side="left")
+        sc.pack(side="left", fill="x", expand=True, padx=(10, 8))
+        lbl = tk.Label(custom_row, text=f"{self.custom_buffer_var.get():.1f} ms", bg=CARD_BG, fg=ACCENT, font=FONT_METRIC_BOLD, width=8, anchor="e")
+        lbl.pack(side="right")
         self._buffer_val_labels.append(lbl)
         self.buffer_val_label = lbl
         return bf
@@ -442,14 +475,14 @@ class AirSpeakerApp:
 
         btn = StudioButton(
             parent,
-            text="≡ EQ",
-            bg=CARD_BG,
+            text="EQ",
+            bg=INPUT_BG,
             fg=PRIMARY,
-            activebackground="#223344",
-            activeforeground=PRIMARY,
-            font=FONT_MONO_BOLD,
-            padx=8,
-            pady=2,
+            activebackground=PRIMARY_BG,
+            activeforeground=PRIMARY_FG,
+            font=FONT_MONO_SM,
+            padx=10,
+            pady=4,
             cursor="hand2",
             command=lambda: open_equalizer_dialog(
                 self.root, self._eq_manager, ctx_key, title_label,
@@ -468,9 +501,9 @@ class AirSpeakerApp:
         c = self._eq_manager.get_context(ctx_key)
         on = bool(c.get("enabled", False))
         if on:
-            btn.config(text="≡ EQ ON", bg=ACCENT_BG, fg=ACCENT, activebackground="#145C3E", activeforeground="#FFFFFF")
+            btn.config(text="EQ ON", bg=ACCENT_BG, fg=ACCENT, activebackground="#194E38", activeforeground=ACCENT_FG)
         else:
-            btn.config(text="≡ EQ", bg=CARD_BG, fg=PRIMARY, activebackground="#223344", activeforeground=ACCENT)
+            btn.config(text="EQ", bg=INPUT_BG, fg=PRIMARY, activebackground=PRIMARY_BG, activeforeground=PRIMARY_FG)
 
     def _on_eq_changed(self) -> None:
         u_ctx = self._eq_manager.get_context("universal")
@@ -547,18 +580,14 @@ class AirSpeakerApp:
 
         style = ttk.Style()
         style.theme_use("default")
-        style.configure("TNotebook", background=BG, borderwidth=0)
-        style.configure("TNotebook.Tab", background=PANEL_BG, foreground=FG_MUTED,
-                        font=FONT_MONO_BOLD, padding=[16, 7])
-        style.map("TNotebook.Tab",
-                  background=[("selected", PRIMARY_BG), ("active", "#262D39")],
-                  foreground=[("selected", PRIMARY_FG), ("active", FG)])
+        style.layout("HiddenTabs.TNotebook.Tab", [])
+        style.configure("HiddenTabs.TNotebook", background=BG, borderwidth=0, tabmargins=0)
         style.configure("TFrame", background=BG)
         style.configure("TLabel", background=BG, foreground=FG, font=FONT_MONO)
-        style.configure("TButton", background="#262D39", foreground=FG,
-                        font=FONT_MONO_SM, borderwidth=0, relief="flat", focusthickness=0, padding=[12, 6])
+        style.configure("TButton", background=INPUT_BG, foreground=FG,
+                        font=FONT_MONO_SM, borderwidth=0, relief="flat", focusthickness=0, padding=[10, 5])
         style.map("TButton",
-                  background=[("active", "#323B4B"), ("pressed", "#3E495C")],
+                  background=[("active", BORDER_COL), ("pressed", "#323D52")],
                   foreground=[("active", PRIMARY)])
         style.configure("TCombobox", fieldbackground=INPUT_BG, background=INPUT_BG,
                         foreground=FG, arrowcolor=PRIMARY, font=FONT_MONO_SM)
@@ -566,77 +595,163 @@ class AirSpeakerApp:
                   fieldbackground=[("readonly", INPUT_BG)],
                   selectbackground=[("readonly", INPUT_BG)],
                   selectforeground=[("readonly", FG)])
-        style.configure("TEntry", fieldbackground=CARD_BG, foreground=FG, font=FONT_MONO)
-        style.configure("TScale", background=BG, troughcolor=INPUT_BG)
+        style.configure("TEntry", fieldbackground=INPUT_BG, foreground=FG, font=FONT_MONO)
+        style.configure("TScale", background=CARD_BG, troughcolor=INPUT_BG)
+        style.configure("Vertical.TScrollbar", background=INPUT_BG, troughcolor=PANEL_BG, arrowcolor=FG_MUTED, borderwidth=0)
+
+    def _select_tab_key(self, key: str) -> None:
+        tab_map = {
+            "play": self.tab_play,
+            "serve": self.tab_serve,
+            "party": self.tab_party,
+            "settings": self.tab_settings,
+        }
+        target = tab_map.get(key)
+        if target is not None and hasattr(self, "notebook"):
+            self.notebook.select(target)
+        self._sync_pill_tab_styles()
+
+    def _sync_pill_tab_styles(self) -> None:
+        if not hasattr(self, "notebook") or not hasattr(self, "_tab_pill_buttons"):
+            return
+        try:
+            cur = str(self.notebook.select())
+        except Exception:
+            cur = ""
+        tab_map = {
+            "play": str(getattr(self, "tab_play", "")),
+            "serve": str(getattr(self, "tab_serve", "")),
+            "party": str(getattr(self, "tab_party", "")),
+            "settings": str(getattr(self, "tab_settings", "")),
+        }
+        for key, btn in self._tab_pill_buttons.items():
+            is_sel = (cur == tab_map.get(key))
+            if is_sel:
+                btn.config(
+                    bg=PRIMARY, fg="#0B111A",
+                    activebackground=PRIMARY, activeforeground="#0B111A",
+                    font=FONT_MONO_BOLD,
+                )
+            else:
+                btn.config(
+                    bg=CARD_BG, fg=FG_MUTED,
+                    activebackground=INPUT_BG, activeforeground=FG,
+                    font=FONT_MONO_BOLD,
+                )
 
     def _build_tabs(self) -> None:
-        # Title banner
-        title_frame = tk.Frame(self.root, bg=BG, bd=1, relief="solid")
-        title_frame.pack(fill="x", padx=8, pady=(8, 4))
+        # Modern Studio Top Header + Single-Line Connection Status Pill
+        title_frame = tk.Frame(self.root, bg=BG)
+        title_frame.pack(fill="x", padx=14, pady=(12, 6))
+
+        brand_row = tk.Frame(title_frame, bg=BG)
+        brand_row.pack(side="left")
         tk.Label(
-            title_frame, text="◀ AirSpeaker ▶",
-            bg=BG, fg=FG, font=FONT_MONO_LG
-        ).pack(side="left", padx=8, pady=4)
+            brand_row, text="AirSpeaker",
+            bg=BG, fg=FG, font=FONT_UI_TITLE
+        ).pack(side="left")
+        tk.Label(
+            brand_row, text=f" v{APP_VERSION}",
+            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM
+        ).pack(side="left", padx=(4, 0), pady=(2, 0))
 
         StudioButton(
-            title_frame, text="? How to Use", bg=BTN_BG, fg=PRIMARY,
-            font=FONT_MONO_BOLD, relief="ridge", bd=1, padx=6, pady=2,
+            title_frame, text="?", bg=CARD_BG, fg=FG_MUTED,
+            activebackground=INPUT_BG, activeforeground=FG,
+            font=FONT_MONO_BOLD, padx=9, pady=3, cursor="hand2",
             command=self._show_help_dialog
-        ).pack(side="right", padx=6)
+        ).pack(side="right")
 
-        self.sync_rev_label = tk.Label(
-            title_frame, text=f"SYNC REV: {self._config_rev}",
-            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM
+        # Single-line Connection Status Pill at top
+        self.status_pill_frame = tk.Frame(
+            title_frame, bg=CARD_BG, highlightbackground=BORDER_COL,
+            highlightthickness=1, padx=10, pady=3
         )
-        self.sync_rev_label.pack(side="right", padx=4)
+        self.status_pill_frame.pack(side="right", padx=(8, 8))
+        self.status_dot_label = tk.Label(
+            self.status_pill_frame, text="●", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM
+        )
+        self.status_dot_label.pack(side="left", padx=(0, 6))
+        self.status_var = tk.StringVar(value="Serve Idle • Play Stopped")
+        self.status_label = tk.Label(
+            self.status_pill_frame, textvariable=self.status_var,
+            bg=CARD_BG, fg=FG, font=FONT_MONO_SM, anchor="e"
+        )
+        self.status_label.pack(side="left")
 
-        # Update notification banner (packed dynamically right under title banner when update detected)
-        self.update_bar_frame = tk.Frame(self.root, bg=PANEL_BG, bd=1, relief="solid")
+        # Segmented Pill Tab Bar (Play | Serve | Party | Settings)
+        self.tab_bar_frame = tk.Frame(
+            self.root, bg=CARD_BG, highlightbackground=BORDER_COL,
+            highlightthickness=1, padx=4, pady=4
+        )
+        self.tab_bar_frame.pack(fill="x", padx=14, pady=(0, 8))
+
+        for col_idx, (t_key, t_label) in enumerate([
+            ("play", "Play"),
+            ("serve", "Serve"),
+            ("party", "Party"),
+            ("settings", "Settings"),
+        ]):
+            self.tab_bar_frame.columnconfigure(col_idx, weight=1, uniform="pilltabs")
+            pbtn = StudioButton(
+                self.tab_bar_frame, text=t_label,
+                bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_BOLD,
+                padx=8, pady=6, cursor="hand2",
+                command=lambda k=t_key: self._select_tab_key(k),
+            )
+            pbtn.grid(row=0, column=col_idx, sticky="ew", padx=2)
+            self._tab_pill_buttons[t_key] = pbtn
+
+        # Update notification banner (packed dynamically above tab bar when update detected)
+        self.update_bar_frame = tk.Frame(
+            self.root, bg=CARD_BG, highlightbackground=PRIMARY, highlightthickness=1
+        )
         self.update_bar_label = tk.Label(
-            self.update_bar_frame, text="", bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_BOLD
+            self.update_bar_frame, text="", bg=CARD_BG, fg=PRIMARY, font=FONT_MONO_BOLD
         )
-        self.update_bar_label.pack(side="left", padx=8, pady=3)
+        self.update_bar_label.pack(side="left", padx=10, pady=4)
         self.update_bar_progress = ttk.Progressbar(self.update_bar_frame, length=120, mode="determinate")
         self.update_now_btn = StudioButton(
-            self.update_bar_frame, text="Update Now", bg="#004D25", fg="#00FF99",
-            font=FONT_MONO_BOLD, padx=6, pady=2, command=self._on_click_update_now
+            self.update_bar_frame, text="Update Now", bg=ACCENT_BG, fg=ACCENT,
+            font=FONT_MONO_BOLD, padx=8, pady=3, command=self._on_click_update_now
         )
-        self.update_now_btn.pack(side="left", padx=4, pady=2)
+        self.update_now_btn.pack(side="left", padx=4, pady=3)
         self.skip_update_btn = StudioButton(
             self.update_bar_frame, text="Skip", bg=INPUT_BG, fg=FG_MUTED,
-            font=FONT_MONO_SM, padx=6, pady=2, command=self._on_click_skip_update
+            font=FONT_MONO_SM, padx=8, pady=3, command=self._on_click_skip_update
         )
-        self.skip_update_btn.pack(side="left", padx=4, pady=2)
+        self.skip_update_btn.pack(side="left", padx=4, pady=3)
         self.banner_install_btn = StudioButton(
-            self.update_bar_frame, text="⚡ Install Now", bg=ACCENT_BG, fg=ACCENT,
-            font=FONT_MONO_BOLD, padx=6, pady=2, command=self._on_click_install_downloaded_update
+            self.update_bar_frame, text="Install Now", bg=ACCENT_BG, fg=ACCENT,
+            font=FONT_MONO_BOLD, padx=8, pady=3, command=self._on_click_install_downloaded_update
         )
         self.banner_files_btn = StudioButton(
-            self.update_bar_frame, text="📂 See in Files", bg="#15222E", fg=PRIMARY,
-            font=FONT_MONO_BOLD, padx=6, pady=2, command=self._on_click_see_in_files
+            self.update_bar_frame, text="Show File", bg=PRIMARY_BG, fg=PRIMARY_FG,
+            font=FONT_MONO_BOLD, padx=8, pady=3, command=self._on_click_see_in_files
         )
 
-        # Tab Notebook (Unified 5 Tabs: PLAY | SERVE | PARTY | SETTINGS | VIRTUAL DEVICE)
-        self.notebook = ttk.Notebook(self.root)
-        self.notebook.pack(fill="both", expand=True, padx=8, pady=4)
+        # Notebook container with hidden native tab strip (preserves tab state & events)
+        self.notebook = ttk.Notebook(self.root, style="HiddenTabs.TNotebook")
+        self.notebook.pack(fill="both", expand=True, padx=14, pady=(0, 12))
 
         self.tab_play = tk.Frame(self.notebook, bg=BG)
         self.tab_serve = tk.Frame(self.notebook, bg=BG)
         self.tab_party = tk.Frame(self.notebook, bg=BG)
         self.tab_settings = tk.Frame(self.notebook, bg=BG)
 
-        self.notebook.add(self.tab_play, text="  PLAY  ")
-        self.notebook.add(self.tab_serve, text="  SERVE  ")
-        self.notebook.add(self.tab_party, text="  PARTY  ")
-        self.notebook.add(self.tab_settings, text="  SETTINGS  ")
+        self.notebook.add(self.tab_play, text="Play")
+        self.notebook.add(self.tab_serve, text="Serve")
+        self.notebook.add(self.tab_party, text="Party")
+        self.notebook.add(self.tab_settings, text="Settings")
 
         self._build_tab_play()
         self._build_tab_serve()
         self._build_tab_party()
         self._build_tab_settings()
 
-        # SERVE is selected by default on PC startup
+        # Serve is selected by default on PC startup
         self.notebook.select(self.tab_serve)
+        self._sync_pill_tab_styles()
         self.root.after(400, self._auto_provision_virtual_speaker_if_needed)
         self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab_changed)
 
@@ -646,123 +761,110 @@ class AirSpeakerApp:
 
     def _build_tab_play(self) -> None:
         f = self.tab_play
-        pad = {"padx": 8, "pady": 3}
+        pad = {"padx": 0, "pady": (0, 8)}
 
-        # 1. Receiver Device & Status Frame
-        rx_card = tk.LabelFrame(
-            f, text=" Audio Receiver ", bg=CARD_BG, fg=PRIMARY,
-            font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4
+        # 1. Primary Receiver Action Button
+        self.play_rx_btn = StudioButton(
+            f, text=f"Start Audio Receiver (Port {self._get_pc_listen_port()})",
+            bg=ACCENT_BG, fg=ACCENT, font=FONT_MONO_BOLD,
+            activebackground="#194E38", activeforeground=ACCENT_FG,
+            padx=12, pady=9, cursor="hand2",
+            command=self._toggle_audio_receiver,
         )
-        rx_card.pack(fill="x", padx=8, pady=(4, 3))
-        rx_card.columnconfigure(1, weight=1)
+        self.play_rx_btn.pack(fill="x", pady=(0, 8))
 
-        tk.Label(rx_card, text="Output Device:", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=15, anchor="e").grid(row=0, column=0, sticky="e", padx=4, pady=2)
-        self.pc_output_combo = ttk.Combobox(rx_card, state="readonly", font=FONT_MONO_SM)
-        self.pc_output_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=2)
+        # 2. Output Device + Quick IP Copy + EQ Card
+        rx_card = self._make_card(f, title="Audio Playback", accent=PRIMARY)
+        rx_card.pack(fill="x", **pad)
+
+        dev_row = tk.Frame(rx_card, bg=CARD_BG)
+        dev_row.pack(fill="x", pady=(0, 6))
+        tk.Label(dev_row, text="Output", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=8, anchor="w").pack(side="left")
+        self.pc_output_combo = ttk.Combobox(dev_row, state="readonly", font=FONT_MONO_SM)
+        self.pc_output_combo.pack(side="left", fill="x", expand=True, padx=(4, 6))
         self.pc_output_combo.bind("<<ComboboxSelected>>", self._on_pc_output_selected)
-        ttk.Button(rx_card, text="↻", width=3, command=self._refresh_all_devices).grid(row=0, column=2, padx=(2, 4), pady=2)
-        self._build_eq_corner_button(rx_card, "play", "Play Equalizer").grid(row=0, column=3, padx=(2, 4), pady=2)
+        StudioButton(dev_row, text="↻", bg=INPUT_BG, fg=FG_MUTED, font=FONT_MONO_SM, padx=8, pady=3, command=self._refresh_all_devices).pack(side="left", padx=(0, 6))
+        self._build_eq_corner_button(dev_row, "play", "Play Equalizer").pack(side="right")
 
-        tk.Label(rx_card, text=f"This {_HOST_LABEL} IP/Port:", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=15, anchor="e").grid(row=1, column=0, sticky="e", padx=4, pady=2)
         ip_row = tk.Frame(rx_card, bg=CARD_BG)
-        ip_row.grid(row=1, column=1, columnspan=3, sticky="ew", padx=4, pady=2)
-        tk.Label(ip_row, textvariable=self.pc_self_ip_var, bg=CARD_BG, fg=ACCENT, font=FONT_MONO_BOLD).pack(side="left")
-        tk.Label(ip_row, text=" : ", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_BOLD).pack(side="left")
-        self.pc_port_entry = tk.Entry(ip_row, textvariable=self.pc_listen_port_var, width=6, bg=INPUT_BG, fg=FG, insertbackground=FG, font=FONT_MONO_SM)
-        self.pc_port_entry.pack(side="left", padx=(0, 4))
-        self.pc_port_entry.bind("<Return>", lambda e: self._on_pc_listen_port_applied())
-        ttk.Button(ip_row, text="Apply", command=self._on_pc_listen_port_applied).pack(side="left", padx=(0, 4))
-        ttk.Button(ip_row, text="📋 Copy", command=self._copy_pc_ip_port).pack(side="left")
+        ip_row.pack(fill="x", pady=(0, 6))
+        tk.Label(ip_row, text="Receiver", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=8, anchor="w").pack(side="left")
+        tk.Label(ip_row, textvariable=self.pc_self_ip_var, bg=CARD_BG, fg=ACCENT, font=FONT_METRIC_BOLD).pack(side="left", padx=(4, 0))
+        tk.Label(ip_row, text=":", bg=CARD_BG, fg=FG_MUTED, font=FONT_METRIC_BOLD).pack(side="left")
+        tk.Label(ip_row, textvariable=self.pc_listen_port_var, bg=CARD_BG, fg=ACCENT, font=FONT_METRIC_BOLD).pack(side="left", padx=(0, 8))
+        StudioButton(ip_row, text="Copy IP", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=2, command=self._copy_pc_ip_port).pack(side="left")
 
-        # 1b. Multi-User Server Picker Card (Solo Auto-Connect / Multi-Server Choice)
-        srv_card = tk.LabelFrame(
-            f, text=" Available Servers on Wi-Fi ", bg=CARD_BG, fg=PRIMARY,
-            font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3
+        v_row = tk.Frame(rx_card, bg=CARD_BG)
+        v_row.pack(fill="x")
+        tk.Label(v_row, text="Volume", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=8, anchor="w").pack(side="left")
+        self.gain_slider = tk.Scale(
+            v_row, from_=0.0, to=2.0, resolution=0.02, orient="horizontal",
+            variable=self.volume_gain_var, showvalue=False,
+            bg=CARD_BG, fg=PRIMARY, troughcolor=INPUT_BG, highlightthickness=0, bd=0, length=200,
+            command=self._on_gain_slider_changed
         )
-        srv_card.pack(fill="x", padx=8, pady=(0, 3))
+        self.gain_slider.pack(side="left", fill="x", expand=True, padx=(4, 8))
+        self.gain_slider.bind("<ButtonPress-1>", self._on_slider_press)
+        self.gain_slider.bind("<ButtonRelease-1>", self._on_gain_slider_release)
+        self.gain_val_label = tk.Label(v_row, text=f"{int(self.volume_gain_var.get() * 100)}%", bg=CARD_BG, fg=ACCENT, font=FONT_METRIC_BOLD, width=5, anchor="e")
+        self.gain_val_label.pack(side="left", padx=(0, 6))
+        self.mute_btn = StudioButton(
+            v_row, text="MUTE", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=9, pady=3,
+            command=self._toggle_mute
+        )
+        self.mute_btn.pack(side="right")
+
+        # 3. Available Senders Card
+        srv_card = self._make_card(f, title="Active Senders on Network", accent=PRIMARY)
+        srv_card.pack(fill="x", **pad)
 
         srv_top = tk.Frame(srv_card, bg=CARD_BG)
-        srv_top.pack(fill="x", pady=(0, 2))
+        srv_top.pack(fill="x", pady=(0, 6))
         tk.Label(
             srv_top, textvariable=self.play_server_status_var,
             bg=CARD_BG, fg=ACCENT, font=FONT_MONO_SM, anchor="w"
         ).pack(side="left", fill="x", expand=True)
-        ttk.Button(srv_top, text="Connect", command=self._on_connect_selected_play_server).pack(side="left", padx=(4, 2))
-        ttk.Button(srv_top, text="Disconnect", command=self._clear_play_server_selection).pack(side="left", padx=(2, 2))
-        ttk.Button(
-            srv_top, text="↻", width=3,
+        StudioButton(srv_top, text="Connect", bg=PRIMARY_BG, fg=PRIMARY_FG, font=FONT_MONO_SM, padx=9, pady=3, command=self._on_connect_selected_play_server).pack(side="left", padx=(4, 4))
+        StudioButton(srv_top, text="Disconnect", bg=INPUT_BG, fg=FG_MUTED, font=FONT_MONO_SM, padx=9, pady=3, command=self._clear_play_server_selection).pack(side="left", padx=(0, 4))
+        StudioButton(
+            srv_top, text="↻", bg=INPUT_BG, fg=FG_MUTED, font=FONT_MONO_SM, padx=8, pady=3,
             command=lambda: (
                 self._control_listener.broadcast_announce() if self._control_listener else None,
                 self._refresh_play_servers_ui(force_redraw=True),
             )
-        ).pack(side="left", padx=(2, 0))
+        ).pack(side="left")
 
         self.play_servers_listbox = tk.Listbox(
-            srv_card, bg=PANEL_BG, fg=PRIMARY, selectbackground=PRIMARY_BG,
-            selectforeground=PRIMARY_FG, font=FONT_MONO_SM, height=3, bd=1, relief="solid"
+            srv_card, bg=PANEL_BG, fg=FG, selectbackground=PRIMARY_BG,
+            selectforeground=PRIMARY_FG, font=FONT_MONO_SM, height=3,
+            bd=0, highlightthickness=1, highlightbackground=BORDER_COL, activestyle="none"
         )
-        self.play_servers_listbox.pack(fill="x", pady=(1, 1))
+        self.play_servers_listbox.pack(fill="x", pady=(0, 6))
         self.play_servers_listbox.bind("<Double-Button-1>", lambda e: self._on_connect_selected_play_server())
 
         srv_manual_row = tk.Frame(srv_card, bg=CARD_BG)
-        srv_manual_row.pack(fill="x", pady=(3, 1))
-        tk.Label(srv_manual_row, text="Manual Server IP:", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        srv_manual_row.pack(fill="x")
+        tk.Label(srv_manual_row, text="Direct IP", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
         self.play_manual_server_ip_var = tk.StringVar(value="")
         self.play_manual_server_entry = tk.Entry(
             srv_manual_row, textvariable=self.play_manual_server_ip_var, width=18,
-            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM
+            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", bd=4,
+            highlightthickness=1, highlightbackground=BORDER_COL, font=FONT_METRIC_SM
         )
-        self.play_manual_server_entry.pack(side="left", padx=(4, 4))
+        self.play_manual_server_entry.pack(side="left", padx=(8, 6))
         self.play_manual_server_entry.bind("<Return>", lambda e: self._on_connect_manual_play_server())
-        ttk.Button(srv_manual_row, text="Use IP", command=self._on_connect_manual_play_server).pack(side="left")
+        StudioButton(srv_manual_row, text="Connect IP", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=9, pady=3, command=self._on_connect_manual_play_server).pack(side="left")
 
-        # 2. Main Action Button: Play Receiver
-        self.play_rx_btn = StudioButton(
-            f, text=f"▶  START AUDIO RECEIVER (PORT {self._get_pc_listen_port()})",
-            bg=ACCENT_BG, fg=ACCENT, font=FONT_MONO_BOLD,
-            activebackground="#145C3E", activeforeground=ACCENT,
-            relief="raised", bd=2, padx=8, pady=5, cursor="hand2",
-            command=self._toggle_audio_receiver,
-        )
-        self.play_rx_btn.pack(fill="x", padx=8, pady=(2, 4))
+        # 4. Buffer Presets
+        self._build_target_buffer_card(f, "Playout Buffer").pack(fill="x", **pad)
 
-        # 3. Buffer Presets & Target Frame
-        self._build_target_buffer_card(f, " Playout Buffer Presets ").pack(fill="x", **pad)
+        # 5. Live Telemetry & Delay Graph
+        tf = self._make_card(f, title="Live Telemetry", accent=FG_MUTED)
+        tf.pack(fill="both", expand=True)
 
-        # 4. Stream Volume (0..200%)
-        vf = tk.LabelFrame(f, text=" Stream Volume (0 - 200%) ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3)
-        vf.pack(fill="x", **pad)
-        v_row = tk.Frame(vf, bg=BG)
-        v_row.pack(fill="x", padx=4, pady=2)
-        tk.Label(v_row, text="Volume:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
-        self.gain_slider = tk.Scale(
-            v_row, from_=0.0, to=2.0, resolution=0.02, orient="horizontal",
-            variable=self.volume_gain_var, showvalue=False,
-            bg=BG, fg=FG, troughcolor=INPUT_BG, highlightthickness=0, bd=0, length=200,
-            command=self._on_gain_slider_changed
-        )
-        self.gain_slider.pack(side="left", padx=4)
-        self.gain_slider.bind("<ButtonPress-1>", self._on_slider_press)
-        self.gain_slider.bind("<ButtonRelease-1>", self._on_gain_slider_release)
-        self.gain_val_label = tk.Label(v_row, text=f"{int(self.volume_gain_var.get() * 100)}%", bg=BG, fg=ACCENT, font=FONT_MONO_SM, width=5)
-        self.gain_val_label.pack(side="left")
-        self.mute_btn = StudioButton(
-            v_row, text="MUTE", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=1,
-            command=self._toggle_mute
-        )
-        self.mute_btn.pack(side="right", padx=4)
-
-        # 5. Live Delay Graph Canvas
-        dg_frame = tk.LabelFrame(f, text=" Live Delay Graph ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3)
-        dg_frame.pack(fill="x", **pad)
-
-        tk.Label(dg_frame, textvariable=self.delay_header_var, bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").pack(fill="x", padx=4, pady=(1, 2))
-        self._delay_canvas = tk.Canvas(dg_frame, width=480, height=65, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
-        self._delay_canvas.pack(fill="both", expand=True, padx=4, pady=(1, 3))
-
-        # 6. Live Telemetry (7-Row Table)
-        tf = tk.LabelFrame(f, text=" Live Telemetry (5 Hz) ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3)
-        tf.pack(fill="both", expand=True, **pad)
+        tk.Label(tf, textvariable=self.delay_header_var, bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_SM, anchor="w").pack(fill="x", pady=(0, 4))
+        self._delay_canvas = tk.Canvas(tf, width=480, height=64, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
+        self._delay_canvas.pack(fill="x", pady=(0, 8))
 
         self.play_buf_level_var = tk.StringVar(value="-- ms")
         self.play_target_var = tk.StringVar(value=f"{self.custom_buffer_var.get():.1f} ms")
@@ -772,20 +874,25 @@ class AirSpeakerApp:
         self.play_lost_var = tk.StringVar(value="0 (0.0%)")
         self.play_late_var = tk.StringVar(value="0")
 
+        grid_tf = tk.Frame(tf, bg=CARD_BG)
+        grid_tf.pack(fill="both", expand=True)
+        grid_tf.columnconfigure(0, weight=1, uniform="playm")
+        grid_tf.columnconfigure(1, weight=1, uniform="playm")
+
         rows = [
-            ("BUFFER LEVEL:", self.play_buf_level_var),
-            ("ACTIVE TARGET:", self.play_target_var),
-            ("CODEC:", self.play_codec_var),
-            ("RX PACKETS / SEC:", self.play_rx_pps_var),
-            ("UNDERRUNS:", self.play_underruns_var),
-            ("LOST PACKETS:", self.play_lost_var),
-            ("LATE PACKETS:", self.play_late_var),
+            ("Buffer Level", self.play_buf_level_var),
+            ("Active Target", self.play_target_var),
+            ("Codec", self.play_codec_var),
+            ("RX Packets", self.play_rx_pps_var),
+            ("Underruns", self.play_underruns_var),
+            ("Lost Packets", self.play_lost_var),
+            ("Late Packets", self.play_late_var),
         ]
-        for row_idx, (lbl, var) in enumerate(rows):
-            r_frame = tk.Frame(tf, bg=PANEL_BG if row_idx % 2 == 0 else CARD_BG)
-            r_frame.pack(fill="x", padx=2, pady=1)
-            tk.Label(r_frame, text=lbl, bg=r_frame["bg"], fg=FG_MUTED, font=FONT_MONO_SM, width=20, anchor="w").pack(side="left", padx=4)
-            tk.Label(r_frame, textvariable=var, bg=r_frame["bg"], fg=ACCENT if row_idx < 4 else FG, font=FONT_MONO_SM, anchor="e").pack(side="right", padx=6)
+        for idx, (lbl, var) in enumerate(rows):
+            tile = tk.Frame(grid_tf, bg=PANEL_BG, highlightbackground=BORDER_COL, highlightthickness=1, padx=8, pady=4)
+            tile.grid(row=idx // 2, column=idx % 2, sticky="ew", padx=3, pady=3)
+            tk.Label(tile, text=lbl, bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w").pack(side="left")
+            tk.Label(tile, textvariable=var, bg=PANEL_BG, fg=ACCENT if idx < 4 else FG, font=FONT_METRIC_SM, anchor="e").pack(side="right")
 
     # ------------------------------------------------------------------
     # TAB 2: SERVE (1-to-1 Audio Sender on Port 5004 - Default Startup)
@@ -793,62 +900,54 @@ class AirSpeakerApp:
 
     def _build_tab_serve(self) -> None:
         f = self.tab_serve
-        pad = {"padx": 8, "pady": 3}
+        pad = {"padx": 0, "pady": (0, 8)}
 
-        # 1. Connections Card (Phone Model, IP, Volume Bar & Mute Icon)
-        conn_card = tk.LabelFrame(
-            f, text=" Connections ", bg=CARD_BG, fg=PRIMARY,
-            font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4
-        )
-        conn_card.pack(fill="x", padx=8, pady=(4, 3))
+        # 1. Connected Receiver + Volume + Smart Target Card
+        conn_card = self._make_card(f, title="Connected Receiver", accent=PRIMARY)
+        conn_card.pack(fill="x", **pad)
 
         conn_top = tk.Frame(conn_card, bg=CARD_BG)
-        conn_top.pack(fill="x", padx=6, pady=(2, 2))
+        conn_top.pack(fill="x", pady=(0, 8))
 
-        tk.Label(conn_top, text="📱", bg=CARD_BG, fg=PRIMARY, font=(_MONO_FAMILY, 16)).pack(side="left", padx=(0, 8))
         conn_info = tk.Frame(conn_top, bg=CARD_BG)
         conn_info.pack(side="left", fill="x", expand=True)
-
-        self._build_eq_corner_button(conn_top, "serve", "Serve Outbound Equalizer").pack(side="right", anchor="ne", padx=(6, 0))
-
         self.conn_device_name_var = tk.StringVar(value="Waiting for phone connection...")
-        tk.Label(conn_info, textvariable=self.conn_device_name_var, bg=CARD_BG, fg="#FFFFFF", font=FONT_MONO_LG, anchor="w").pack(fill="x")
+        tk.Label(conn_info, textvariable=self.conn_device_name_var, bg=CARD_BG, fg=FG, font=FONT_MONO_LG, anchor="w").pack(fill="x")
+        self.conn_device_ip_var = tk.StringVar(value="Auto-discovery active on local Wi-Fi / Hotspot")
+        tk.Label(conn_info, textvariable=self.conn_device_ip_var, bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w").pack(fill="x", pady=(2, 0))
 
-        self.conn_device_ip_var = tk.StringVar(value="Open AirSpeaker on your phone (Auto-Discovery active)")
-        tk.Label(conn_info, textvariable=self.conn_device_ip_var, bg=CARD_BG, fg="#99AABB", font=FONT_MONO_SM, anchor="w").pack(fill="x")
+        self._build_eq_corner_button(conn_top, "serve", "Serve Outbound Equalizer").pack(side="right", anchor="ne", padx=(8, 0))
 
         vol_bar_row = tk.Frame(conn_card, bg=CARD_BG)
-        vol_bar_row.pack(fill="x", padx=6, pady=(2, 4))
-
+        vol_bar_row.pack(fill="x", pady=(0, 6))
         self.conn_vol_slider = tk.Scale(
             vol_bar_row, from_=0.0, to=2.0, resolution=0.02, orient="horizontal",
             variable=self.volume_gain_var, showvalue=False,
-            bg=CARD_BG, fg=PRIMARY, troughcolor="#223344",
+            bg=CARD_BG, fg=PRIMARY, troughcolor=INPUT_BG,
             activebackground=PRIMARY, highlightthickness=0, bd=0,
             command=self._on_gain_slider_changed
         )
-        self.conn_vol_slider.pack(side="left", fill="x", expand=True, padx=(2, 8))
+        self.conn_vol_slider.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.conn_vol_slider.bind("<ButtonPress-1>", self._on_slider_press)
         self.conn_vol_slider.bind("<ButtonRelease-1>", self._on_gain_slider_release)
 
         self.conn_vol_pct_label = tk.Label(
             vol_bar_row, text=f"{int(self.volume_gain_var.get() * 100)}%",
-            bg=CARD_BG, fg=PRIMARY, font=FONT_MONO_BOLD, width=5, anchor="e"
+            bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_BOLD, width=5, anchor="e"
         )
         self.conn_vol_pct_label.pack(side="left", padx=(0, 6))
-
         self.conn_mute_icon_btn = StudioButton(
             vol_bar_row, text="🔊", bg=INPUT_BG, fg=FG,
-            font=(_MONO_FAMILY, 11), relief="raised", bd=1, padx=6, pady=0,
+            font=FONT_MONO, padx=8, pady=2,
             command=self._toggle_mute
         )
         self.conn_mute_icon_btn.pack(side="right")
 
         os_sync_row = tk.Frame(conn_card, bg=CARD_BG)
-        os_sync_row.pack(fill="x", padx=6, pady=(0, 2))
-        os_sync_lbl = "Link with Mac Volume Keys / macOS Volume (100% = Phone's Current Volume)" if _IS_MAC else (
-            "Link with System Volume Keys / Audio Mixer (100% = Phone's Current Volume)" if _IS_LINUX else
-            "Link with PC Volume Keys / Windows Sound Bar (100% = Phone's Current Volume)"
+        os_sync_row.pack(fill="x", pady=(0, 6))
+        os_sync_lbl = "Sync with Mac system volume" if _IS_MAC else (
+            "Sync with system audio mixer" if _IS_LINUX else
+            "Sync with Windows Volume Slider"
         )
         tk.Checkbutton(
             os_sync_row, text=os_sync_lbl,
@@ -857,122 +956,111 @@ class AirSpeakerApp:
             command=self._on_sync_os_vol_toggled,
         ).pack(side="left")
 
-        # 2. Network / Target IP & Port
-        nf = tk.LabelFrame(f, text=" Network Target (UDP 5004) ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3)
-        nf.pack(fill="x", **pad)
-        nf.columnconfigure(1, weight=1)
-
-        tk.Label(nf, text="Local Adapter:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, width=15, anchor="e").grid(row=0, column=0, sticky="e", padx=4, pady=2)
-        self.adapter_combo = ttk.Combobox(nf, state="readonly", font=FONT_MONO_SM)
-        self.adapter_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=2)
-        self.adapter_combo.bind("<<ComboboxSelected>>", self._on_adapter_selected)
-        ttk.Button(nf, text="↻", width=3, command=self._refresh_all_devices).grid(row=0, column=2, padx=(2, 4), pady=2)
-
-        tk.Label(nf, text="Phone IP / Port:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, width=15, anchor="e").grid(row=1, column=0, sticky="e", padx=4, pady=2)
-        ip_row = tk.Frame(nf, bg=BG)
-        ip_row.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
+        target_row = tk.Frame(conn_card, bg=PANEL_BG, highlightbackground=BORDER_COL, highlightthickness=1, padx=8, pady=6)
+        target_row.pack(fill="x")
+        tk.Label(target_row, text="Target IP", bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
         self.ip_var = tk.StringVar(value=self.cfg.get("phone_ip", ""))
-        self.ip_entry = tk.Entry(ip_row, textvariable=self.ip_var, width=16, bg=CARD_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM)
-        self.ip_entry.pack(side="left")
+        self.ip_entry = tk.Entry(
+            target_row, textvariable=self.ip_var, width=16, bg=INPUT_BG, fg=FG,
+            insertbackground=FG, relief="flat", bd=3, font=FONT_METRIC_SM
+        )
+        self.ip_entry.pack(side="left", padx=(8, 2))
         self.ip_entry.bind("<Return>", self._on_manual_ip_applied)
-        tk.Label(ip_row, text=" : ", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        tk.Label(target_row, text=":", bg=PANEL_BG, fg=FG_MUTED, font=FONT_METRIC_SM).pack(side="left")
         self.ip_port_var = tk.StringVar(value=str(self.cfg.get("phone_port", AUDIO_PORT)))
-        self.port_entry = tk.Entry(ip_row, textvariable=self.ip_port_var, width=6, bg=CARD_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM)
-        self.port_entry.pack(side="left")
+        self.port_entry = tk.Entry(
+            target_row, textvariable=self.ip_port_var, width=6, bg=INPUT_BG, fg=FG,
+            insertbackground=FG, relief="flat", bd=3, font=FONT_METRIC_SM
+        )
+        self.port_entry.pack(side="left", padx=(2, 6))
         self.port_entry.bind("<Return>", self._on_manual_ip_applied)
-        ttk.Button(ip_row, text="Apply IP", command=self._on_manual_ip_applied).pack(side="left", padx=(6, 0))
+        StudioButton(target_row, text="Set Target", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=8, pady=2, command=self._on_manual_ip_applied).pack(side="left")
 
-        # 2b. Compact AirSpeaker Virtual Speaker Control Strip
-        vs_strip = tk.Frame(f, bg=PANEL_BG, bd=1, relief="solid")
-        vs_strip.pack(fill="x", padx=8, pady=(2, 2))
-        self.serve_vs_status_lbl = tk.Label(
-            vs_strip, text="⚠ No AirSpeaker Output Device",
-            bg=PANEL_BG, fg="#FFB300", font=FONT_MONO_SM, anchor="w", padx=6, pady=3
-        )
-        self.serve_vs_status_lbl.pack(side="left")
-
-        self.use_virtual_speaker_var = tk.BooleanVar(value=bool(self.cfg.get("use_virtual_speaker", False)))
-        self.serve_vs_create_btn = ttk.Button(
-            vs_strip, text="+ Create Output Device", command=self._install_driver
-        )
+        # Virtual Output Status & Zero-Friction Toggle Strip
+        vs_strip = tk.Frame(f, bg=CARD_BG, highlightbackground=BORDER_COL, highlightthickness=1, padx=10, pady=6)
+        vs_strip.pack(fill="x", **pad)
+        self.use_virtual_speaker_var = tk.BooleanVar(value=bool(self.cfg.get("use_virtual_speaker", True)))
         self.serve_vs_chk = tk.Checkbutton(
             vs_strip,
-            text="🔇 Route PC Audio to AirSpeaker Virtual Speaker (Mute PC Speakers)",
+            text=f"Route {_HOST_LABEL} output to Virtual Speaker (mute physical speakers)",
             variable=self.use_virtual_speaker_var,
             command=self._on_use_virtual_speaker_toggled,
-            bg=PANEL_BG, fg=FG, selectcolor=CARD_BG, activebackground=PANEL_BG,
+            bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, activebackground=CARD_BG,
             activeforeground=FG, font=FONT_MONO_SM, bd=0, highlightthickness=0,
         )
+        self.serve_vs_chk.pack(side="left")
+        self.serve_vs_status_lbl = tk.Label(
+            vs_strip, text="Checking virtual audio...",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="e"
+        )
+        self.serve_vs_status_lbl.pack(side="right")
+        # Kept hidden on main Serve view (auto-provisioned when Serve starts); referenced in _check_virtual_device_status
+        self.serve_vs_create_btn = StudioButton(vs_strip, text="Setup Virtual Speaker", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, command=self._install_driver)
 
-        # 3. Big Action Button: Start Serving Audio (5004)
-        btn_container = tk.Frame(f, bg=BG)
-        btn_container.pack(fill="x", padx=8, pady=4)
+        # 2. Prominent Serve Primary Action Button
         self.start_btn = StudioButton(
-            btn_container, text=f"▶  START SERVING AUDIO ({_HOST_LABEL.upper()} → PHONE :5004)",
+            f, text=f"Start Serving Audio ({_HOST_LABEL} → Receiver)",
             bg=ACCENT_BG, fg=ACCENT, font=FONT_MONO_BOLD,
-            activebackground="#145C3E", activeforeground=ACCENT,
-            relief="raised", bd=2, padx=8, pady=6, cursor="hand2",
+            activebackground="#194E38", activeforeground=ACCENT_FG,
+            padx=12, pady=10, cursor="hand2",
             command=self._toggle_streaming,
         )
-        self.start_btn.pack(fill="x")
+        self.start_btn.pack(fill="x", pady=(0, 8))
 
-        # 4. Sound Mode / Profile
-        qf_tab1 = tk.LabelFrame(f, text=" Stream Profile & Codec ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3)
+        # 3. Stream Profile & Codec
+        qf_tab1 = self._make_card(f, title="Stream Quality & Codec", accent=PRIMARY)
         qf_tab1.pack(fill="x", **pad)
 
-        prof_row = tk.Frame(qf_tab1, bg=BG)
-        prof_row.pack(fill="x", padx=4, pady=(2, 2))
-        tk.Label(prof_row, text="Sound Mode:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        prof_row = tk.Frame(qf_tab1, bg=CARD_BG)
+        prof_row.pack(fill="x", pady=(0, 6))
+        tk.Label(prof_row, text="Mode", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=7, anchor="w").pack(side="left")
         for text, val in [
-            ("🎵 Quality", "QUALITY"),
-            ("⚡ Gaming", "GAMING"),
-            ("⚖️ Balanced", "BALANCED"),
-            ("🎛️ Custom", "CUSTOM"),
+            ("Quality", "QUALITY"),
+            ("Gaming", "GAMING"),
+            ("Balanced", "BALANCED"),
+            ("Custom", "CUSTOM"),
         ]:
             tk.Radiobutton(
                 prof_row, text=text, variable=self.audio_profile_var, value=val,
-                bg=BG, fg=ACCENT if val != "CUSTOM" else FG, selectcolor=INPUT_BG,
-                font=FONT_MONO_SM, activebackground=BG, activeforeground=ACCENT,
+                bg=CARD_BG, fg=FG, selectcolor=INPUT_BG,
+                font=FONT_MONO_SM, activebackground=CARD_BG, activeforeground=PRIMARY,
                 command=self._on_audio_profile_selected
-            ).pack(side="left", padx=(4, 4))
+            ).pack(side="left", padx=(0, 10))
 
-        cb_row = tk.Frame(qf_tab1, bg=BG)
-        cb_row.pack(fill="x", padx=4, pady=2)
-        tk.Label(cb_row, text="Codec:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
-        tk.Radiobutton(cb_row, text="Lossless PCM16 [Default]", variable=self.codec_var, value=CODEC_PCM16,
-                       bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
-                       command=self._on_codec_changed).pack(side="left", padx=(4, 6))
+        cb_row = tk.Frame(qf_tab1, bg=CARD_BG)
+        cb_row.pack(fill="x", pady=(0, 4))
+        tk.Label(cb_row, text="Codec", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=7, anchor="w").pack(side="left")
+        tk.Radiobutton(cb_row, text="Lossless PCM16", variable=self.codec_var, value=CODEC_PCM16,
+                       bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
+                       activebackground=CARD_BG, command=self._on_codec_changed).pack(side="left", padx=(0, 10))
         tk.Radiobutton(cb_row, text="Opus", variable=self.codec_var, value=CODEC_OPUS,
-                       bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
-                       command=self._on_codec_changed).pack(side="left", padx=(0, 12))
+                       bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
+                       activebackground=CARD_BG, command=self._on_codec_changed).pack(side="left", padx=(0, 12))
 
-        tk.Label(cb_row, text="Bitrate:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
-        self.bitrate_combo_tab1 = ttk.Combobox(cb_row, textvariable=self.bitrate_var, values=OPUS_BITRATES, width=5, state="readonly", font=FONT_MONO_SM)
-        self.bitrate_combo_tab1.pack(side="left", padx=4)
+        tk.Label(cb_row, text="Bitrate", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        self.bitrate_combo_tab1 = ttk.Combobox(cb_row, textvariable=self.bitrate_var, values=OPUS_BITRATES, width=5, state="readonly", font=FONT_METRIC_SM)
+        self.bitrate_combo_tab1.pack(side="left", padx=(6, 4))
         self.bitrate_combo_tab1.bind("<<ComboboxSelected>>", lambda e: self._on_bitrate_changed())
-        tk.Label(cb_row, text="kbps", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        tk.Label(cb_row, text="kbps", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
 
-        tk.Label(qf_tab1, textvariable=self.expected_delay_var, bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").pack(fill="x", padx=4, pady=(1, 2))
+        tk.Label(qf_tab1, textvariable=self.expected_delay_var, bg=CARD_BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").pack(fill="x")
 
-        self._build_target_buffer_card(f, " Target Buffer (Synced to Receiver) ").pack(fill="x", **pad)
+        # 4. Target Buffer Presets
+        self._build_target_buffer_card(f, "Target Buffer").pack(fill="x", **pad)
 
-        # 5. Live Audio Level Meter & Server Telemetry
-        status_frame = tk.LabelFrame(f, text=" Live Audio Meters & Telemetry ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3)
-        status_frame.pack(fill="both", expand=True, **pad)
+        # 5. Live Meters & Telemetry
+        status_frame = self._make_card(f, title="Live Audio & Telemetry", accent=FG_MUTED)
+        status_frame.pack(fill="both", expand=True)
 
-        self.status_var = tk.StringVar(value="SERVE: READY (PORT 5004)")
-        self.status_label = tk.Label(status_frame, textvariable=self.status_var, bg=BG, fg=ACCENT, font=FONT_MONO_BOLD, anchor="w")
-        self.status_label.pack(fill="x", padx=4, pady=(1, 2))
+        level_frame = tk.Frame(status_frame, bg=CARD_BG)
+        level_frame.pack(fill="x", pady=(0, 6))
+        tk.Label(level_frame, text="Level", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=7, anchor="w").pack(side="left")
+        self._level_canvas = tk.Canvas(level_frame, height=10, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
+        self._level_canvas.pack(side="left", fill="x", expand=True)
+        self._level_bar = self._level_canvas.create_rectangle(0, 0, 0, 10, fill=ACCENT, outline="")
 
-        level_frame = tk.Frame(status_frame, bg=BG)
-        level_frame.pack(fill="x", padx=4, pady=2)
-        tk.Label(level_frame, text="Audio Peak:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
-        self._level_canvas = tk.Canvas(level_frame, height=12, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
-        self._level_canvas.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        self._level_bar = self._level_canvas.create_rectangle(0, 0, 0, 12, fill=ACCENT, outline="")
-
-        sg = tk.Frame(status_frame, bg=PANEL_BG, bd=1, relief="solid")
-        sg.pack(fill="x", padx=4, pady=3)
+        sg = tk.Frame(status_frame, bg=CARD_BG)
+        sg.pack(fill="x", pady=(0, 6))
         sg.columnconfigure(0, weight=1, uniform="stat")
         sg.columnconfigure(1, weight=1, uniform="stat")
 
@@ -982,15 +1070,13 @@ class AirSpeakerApp:
         self.phone_ip_var = tk.StringVar(value="Destination: --")
 
         for i, var in enumerate([self.pps_var, self.phone_ip_var, self.latency_var, self.loss_var]):
-            tk.Label(sg, textvariable=var, bg=PANEL_BG, fg=FG, font=FONT_MONO_SM, anchor="w", padx=6, pady=2).grid(
-                row=i // 2, column=i % 2, sticky="ew"
-            )
+            tile = tk.Frame(sg, bg=PANEL_BG, highlightbackground=BORDER_COL, highlightthickness=1, padx=8, pady=4)
+            tile.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=3)
+            tk.Label(tile, textvariable=var, bg=PANEL_BG, fg=FG, font=FONT_METRIC_SM, anchor="w").pack(fill="x")
 
-        dg_serve = tk.LabelFrame(status_frame, text=" Live Delay Graph ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=2)
-        dg_serve.pack(fill="both", expand=True, padx=4, pady=(3, 2))
-        tk.Label(dg_serve, textvariable=self.delay_header_var, bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").pack(fill="x", padx=4, pady=(1, 1))
-        self._serve_delay_canvas = tk.Canvas(dg_serve, width=480, height=55, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
-        self._serve_delay_canvas.pack(fill="both", expand=True, padx=4, pady=(1, 2))
+        tk.Label(status_frame, textvariable=self.delay_header_var, bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_SM, anchor="w").pack(fill="x", pady=(2, 2))
+        self._serve_delay_canvas = tk.Canvas(status_frame, width=480, height=58, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
+        self._serve_delay_canvas.pack(fill="both", expand=True)
 
     # ------------------------------------------------------------------
     # TAB 2: Dedicated Party Mode
@@ -998,475 +1084,429 @@ class AirSpeakerApp:
 
     def _build_tab_party(self) -> None:
         f = self.tab_party
-        pad = {"padx": 8, "pady": 4}
+        pad = {"padx": 0, "pady": (0, 8)}
 
         # -------------------------------------------------------------
-        # 1. INITIAL SCREEN: CHOOSER FRAME (Only 2 Big Buttons)
+        # 1. STEP 1: PARTY CHOOSER (2 Clean Elevated Cards)
         # -------------------------------------------------------------
         self.party_chooser_frame = tk.Frame(f, bg=BG)
         self.party_chooser_frame.pack(fill="both", expand=True)
 
-        chooser_card = tk.LabelFrame(
-            self.party_chooser_frame, text=" 🎉 PARTY MODE — MULTI-DEVICE WIRELESS AUDIO ",
-            bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=16, pady=16
-        )
-        chooser_card.pack(fill="both", expand=True, padx=16, pady=16)
+        chooser_wrap = tk.Frame(self.party_chooser_frame, bg=BG)
+        chooser_wrap.pack(fill="both", expand=True, padx=16, pady=24)
 
         tk.Label(
-            chooser_card,
-            text="Independent from Normal 1-to-1 Mode.\nChoose how you want to use Party Mode:",
-            bg=BG, fg=FG, font=FONT_MONO, justify="center"
-        ).pack(pady=(10, 16))
+            chooser_wrap, text="Party Mode",
+            bg=BG, fg=FG, font=FONT_UI_TITLE
+        ).pack(anchor="center", pady=(8, 4))
+        tk.Label(
+            chooser_wrap,
+            text="Stream synced multi-device audio across Wi-Fi or Hotspot",
+            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM
+        ).pack(anchor="center", pady=(0, 20))
 
-        btn_choose_host = StudioButton(
-            chooser_card,
-            text=f"👑  HOST A PARTY\n(Generate Host IP & QR Code • Broadcast {_HOST_LABEL} Sound to Multiple Phones)",
-            bg=ACCENT_BG, fg=ACCENT_FG, font=FONT_MONO_BOLD,
-            activebackground="#145C3E", activeforeground=PRIMARY,
-            relief="raised", bd=2, padx=12, pady=16, cursor="hand2",
+        # Card A: Host a Party
+        host_card = self._make_card(chooser_wrap, accent=ACCENT, padx=18, pady=16)
+        host_card.pack(fill="x", pady=(0, 12))
+        tk.Label(host_card, text="Host a Party", bg=CARD_BG, fg=FG, font=FONT_MONO_LG, anchor="w").pack(fill="x")
+        tk.Label(
+            host_card,
+            text=f"Broadcast {_HOST_LABEL} audio to multiple phones with a scannable QR code and live peer control.",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w", justify="left", wraplength=440
+        ).pack(fill="x", pady=(4, 12))
+        StudioButton(
+            host_card, text="Host a Party", bg=ACCENT_BG, fg=ACCENT,
+            activebackground="#194E38", activeforeground=ACCENT_FG,
+            font=FONT_MONO_BOLD, padx=14, pady=8, cursor="hand2",
             command=self._enter_party_host_mode
-        )
-        btn_choose_host.pack(fill="x", padx=12, pady=(8, 12))
+        ).pack(anchor="w")
 
-        btn_choose_join = StudioButton(
-            chooser_card,
-            text="🎧  JOIN A PARTY\n(Scan for Hosts on Wi-Fi / Hotspot • Listen & Optionally Extend via Hotspot)",
-            bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_BOLD,
-            activebackground="#002D3F", activeforeground=PRIMARY,
-            relief="raised", bd=2, padx=12, pady=16, cursor="hand2",
-            command=self._enter_party_join_mode
-        )
-        btn_choose_join.pack(fill="x", padx=12, pady=(6, 16))
-
+        # Card B: Join a Party
+        join_card = self._make_card(chooser_wrap, accent=PRIMARY, padx=18, pady=16)
+        join_card.pack(fill="x")
+        tk.Label(join_card, text="Join a Party", bg=CARD_BG, fg=FG, font=FONT_MONO_LG, anchor="w").pack(fill="x")
         tk.Label(
-            chooser_card,
-            text=f"💡 Tip: Normal Mode (Tab 1) streams directly {_HOST_LABEL} ↔ Phone.\n"
-                 "Party Mode lets everyone connect to one host and daisy-chain via hotspot.",
-            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, justify="center"
-        ).pack(pady=(8, 0))
+            join_card,
+            text="Listen to a nearby host on Wi-Fi or paste a QR join link, with optional hotspot repeater.",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w", justify="left", wraplength=440
+        ).pack(fill="x", pady=(4, 12))
+        StudioButton(
+            join_card, text="Join a Party", bg=PRIMARY_BG, fg=PRIMARY_FG,
+            activebackground="#234374", activeforeground="#FFFFFF",
+            font=FONT_MONO_BOLD, padx=14, pady=8, cursor="hand2",
+            command=self._enter_party_join_mode
+        ).pack(anchor="w")
 
         # -------------------------------------------------------------
-        # 2. HOST FRAME (Visible ONLY when user chooses HOST)
+        # 2. STEP 2A: HOST VIEW
         # -------------------------------------------------------------
         self.party_host_frame = tk.Frame(f, bg=BG)
-        # Hidden by default
 
         host_top_bar = tk.Frame(self.party_host_frame, bg=BG)
-        host_top_bar.pack(fill="x", padx=8, pady=(4, 2))
-        ttk.Button(host_top_bar, text="← Back to Party Menu", command=self._back_to_party_chooser).pack(side="left")
-        tk.Label(host_top_bar, text="👑 Party Host Mode (Broadcasting to Multiple Devices)", bg=BG, fg=ACCENT_FG, font=FONT_MONO_BOLD).pack(side="left", padx=8)
+        host_top_bar.pack(fill="x", pady=(0, 8))
+        StudioButton(
+            host_top_bar, text="← Back", bg=CARD_BG, fg=FG_MUTED,
+            font=FONT_MONO_SM, padx=10, pady=4, command=self._back_to_party_chooser
+        ).pack(side="left")
+        tk.Label(host_top_bar, text="Host Party", bg=BG, fg=FG, font=FONT_MONO_LG).pack(side="left", padx=10)
         self._build_eq_corner_button(host_top_bar, "party_host", "Party Host Equalizer").pack(side="right")
 
-        # Host Banner & Host Info + Live QR Code
-        banner = tk.LabelFrame(
-            self.party_host_frame, text=" 👑 Host Controls & Live QR Code ",
-            bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=6
+        # Prominent Start / Stop Party Broadcast CTA
+        self.party_start_btn = StudioButton(
+            self.party_host_frame, text="Start Party Broadcast",
+            bg=ACCENT_BG, fg=ACCENT, font=FONT_MONO_BOLD,
+            activebackground="#194E38", activeforeground=ACCENT_FG,
+            padx=12, pady=9, cursor="hand2",
+            command=self._toggle_party_broadcast,
         )
+        self.party_start_btn.pack(fill="x", pady=(0, 8))
+
+        # Side-by-Side Host IP + Scannable QR Card
+        banner = self._make_card(self.party_host_frame, title="Host Address & QR Code", accent=PRIMARY, padx=12, pady=10)
         banner.pack(fill="x", **pad)
 
-        top_host_frame = tk.Frame(banner, bg=INPUT_BG)
-        top_host_frame.pack(fill="x", pady=2)
+        top_host_frame = tk.Frame(banner, bg=CARD_BG)
+        top_host_frame.pack(fill="x")
 
-        host_info_left = tk.Frame(top_host_frame, bg=INPUT_BG)
-        host_info_left.pack(side="left", fill="both", expand=True)
+        host_info_left = tk.Frame(top_host_frame, bg=CARD_BG)
+        host_info_left.pack(side="left", fill="both", expand=True, padx=(0, 12))
 
         self.party_host_ip_label = tk.Label(
-            host_info_left, text="HOST IP ADDRESS: Loading...",
-            bg=INPUT_BG, fg=ACCENT_FG, font=FONT_MONO_BOLD, anchor="w"
+            host_info_left, text="Host IP: Detecting...",
+            bg=PANEL_BG, fg=ACCENT, font=FONT_METRIC_BOLD, anchor="w",
+            padx=8, pady=6, highlightbackground=BORDER_COL, highlightthickness=1
         )
-        self.party_host_ip_label.pack(fill="x")
+        self.party_host_ip_label.pack(fill="x", pady=(0, 6))
 
         tk.Label(
             host_info_left,
-            text=f"Any phone on your Wi-Fi, {_HOST_LABEL} Hotspot, or USB Tether can join\nthis party to hear {_HOST_LABEL} sound in real-time sync with other phones!",
-            bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, justify="left", anchor="w"
-        ).pack(fill="x", pady=(2, 6))
+            text=f"Devices on your Wi-Fi or {_HOST_LABEL} Hotspot can auto-discover or scan the QR code.",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, justify="left", anchor="w", wraplength=320
+        ).pack(fill="x", pady=(0, 8))
 
-        self.party_start_btn = StudioButton(
-            host_info_left, text="👑  START PARTY BROADCAST (HOST)",
-            bg=ACCENT_BG, fg=ACCENT, font=FONT_MONO_BOLD,
-            activebackground="#145C3E", activeforeground=ACCENT,
-            relief="raised", bd=2, padx=8, pady=5, cursor="hand2",
-            command=self._toggle_party_broadcast,
-        )
-        self.party_start_btn.pack(fill="x", pady=(2, 2))
-
-        # QR Code frame on the right
-        qr_frame = tk.Frame(top_host_frame, bg=INPUT_BG, padx=6)
-        qr_frame.pack(side="right")
-        self.party_qr_label = tk.Label(qr_frame, bg="#FFFFFF", width=120, height=120)
-        self.party_qr_label.pack()
-        tk.Label(qr_frame, text="Scan with Phone\n(Click to copy link)", bg=INPUT_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(pady=(2, 0))
-
-        # Live Joined Party Devices List
-        lf = tk.LabelFrame(
-            self.party_host_frame, text=" Joined Party Devices (Auto-Discovered + Manual) ",
-            bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=6
-        )
-        lf.pack(fill="both", expand=True, **pad)
-
-        tk.Label(
-            lf, textvariable=self.party_status_var,
-            bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_BOLD, anchor="w", padx=6, pady=4
-        ).pack(fill="x", pady=(0, 4))
-
-        list_frame = tk.Frame(lf, bg=BG)
-        list_frame.pack(fill="both", expand=True, pady=2)
-
-        scrollbar = ttk.Scrollbar(list_frame, orient="vertical")
-        scrollbar.pack(side="right", fill="y")
-
-        self.party_listbox = tk.Listbox(
-            list_frame, bg=PANEL_BG, fg=ACCENT, selectbackground="#1E3A5F",
-            selectforeground="#FFFFFF", font=FONT_MONO, height=5, bd=1, relief="solid",
-            yscrollcommand=scrollbar.set
-        )
-        self.party_listbox.pack(side="left", fill="both", expand=True)
-        scrollbar.config(command=self.party_listbox.yview)
-
-        btn_row = tk.Frame(lf, bg=BG)
-        btn_row.pack(fill="x", pady=(4, 0))
-        ttk.Button(btn_row, text="❌ Remove Selected Device", command=self._remove_selected_party_device).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_row, text="🗑 Clear All Party Devices", command=self._clear_party_devices).pack(side="left")
-        ttk.Button(btn_row, text="🔄 Sync All Settings Now", command=self._on_local_setting_changed).pack(side="right")
-
-        # Manually Add Device to Party
-        af = tk.LabelFrame(
-            self.party_host_frame, text=" Add Device by IP (Hotspot / Manual Join) ",
-            bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=6
-        )
-        af.pack(fill="x", **pad)
-
-        add_row = tk.Frame(af, bg=BG)
+        add_row = tk.Frame(host_info_left, bg=CARD_BG)
         add_row.pack(fill="x")
-        tk.Label(add_row, text="Device IP:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(0, 4))
         self.party_add_ip_var = tk.StringVar(value="")
         self.party_add_ip_entry = tk.Entry(
-            add_row, textvariable=self.party_add_ip_var, width=18,
-            bg=CARD_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM
+            add_row, textvariable=self.party_add_ip_var, width=15,
+            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", bd=3, font=FONT_METRIC_SM
         )
-        self.party_add_ip_entry.pack(side="left", padx=(0, 6))
+        self.party_add_ip_entry.pack(side="left", padx=(0, 4))
         self.party_add_ip_entry.bind("<Return>", self._on_add_party_device_manual)
-
-        tk.Label(add_row, text="Name:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(0, 4))
         self.party_add_name_var = tk.StringVar(value="")
         tk.Entry(
-            add_row, textvariable=self.party_add_name_var, width=14,
-            bg=CARD_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM
+            add_row, textvariable=self.party_add_name_var, width=11,
+            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", bd=3, font=FONT_MONO_SM
         ).pack(side="left", padx=(0, 6))
+        StudioButton(
+            add_row, text="+ Add IP", bg=INPUT_BG, fg=PRIMARY,
+            font=FONT_MONO_SM, padx=8, pady=3, command=self._on_add_party_device_manual
+        ).pack(side="left")
 
-        ttk.Button(add_row, text="+ Add to Party", command=self._on_add_party_device_manual).pack(side="left")
+        qr_frame = tk.Frame(top_host_frame, bg=CARD_BG)
+        qr_frame.pack(side="right")
+        self.party_qr_label = tk.Label(qr_frame, bg="#FFFFFF", width=112, height=112)
+        self.party_qr_label.pack()
+        tk.Label(qr_frame, text="Click QR to copy link", bg=CARD_BG, fg=FG_MUTED, font=FONT_UI_XS).pack(pady=(4, 0))
 
-        hqf = tk.LabelFrame(
-            self.party_host_frame, text=" 👑 Party Host Stream Quality (Host Only) ",
-            bg=BG, fg=ACCENT_FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=3
-        )
+        # Audio Quality Card
+        hqf = self._make_card(self.party_host_frame, title="Audio Quality", accent=PRIMARY)
         hqf.pack(fill="x", **pad)
-        hcb_row = tk.Frame(hqf, bg=BG)
-        hcb_row.pack(fill="x", padx=4, pady=2)
-        tk.Label(hcb_row, text="Codec:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        hcb_row = tk.Frame(hqf, bg=CARD_BG)
+        hcb_row.pack(fill="x", pady=(0, 4))
+        tk.Label(hcb_row, text="Codec", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=7, anchor="w").pack(side="left")
         tk.Radiobutton(
             hcb_row, text="Lossless PCM16", variable=self.codec_var, value=CODEC_PCM16,
-            bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM, command=self._on_codec_changed
-        ).pack(side="left", padx=(4, 6))
+            bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
+            activebackground=CARD_BG, command=self._on_codec_changed
+        ).pack(side="left", padx=(0, 10))
         tk.Radiobutton(
             hcb_row, text="Opus", variable=self.codec_var, value=CODEC_OPUS,
-            bg=BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM, command=self._on_codec_changed
-        ).pack(side="left", padx=(0, 10))
-        tk.Label(hcb_row, text="Bitrate:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+            bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, font=FONT_MONO_SM,
+            activebackground=CARD_BG, command=self._on_codec_changed
+        ).pack(side="left", padx=(0, 12))
+        tk.Label(hcb_row, text="Bitrate", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
         self.bitrate_combo_party_host = ttk.Combobox(
-            hcb_row, textvariable=self.bitrate_var, values=OPUS_BITRATES, width=5, state="readonly", font=FONT_MONO_SM
+            hcb_row, textvariable=self.bitrate_var, values=OPUS_BITRATES, width=5, state="readonly", font=FONT_METRIC_SM
         )
-        self.bitrate_combo_party_host.pack(side="left", padx=4)
+        self.bitrate_combo_party_host.pack(side="left", padx=(6, 4))
         self.bitrate_combo_party_host.bind("<<ComboboxSelected>>", lambda e: self._on_bitrate_changed())
-        tk.Label(hcb_row, text="kbps", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        tk.Label(hcb_row, text="kbps", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
 
-        self._build_target_buffer_card(self.party_host_frame, " Party Host Target Buffer ").pack(fill="x", **pad)
+        self._build_target_buffer_card(self.party_host_frame, "Host Buffer").pack(fill="x", **pad)
 
-        # Live Party Delay Graph for Host
-        dg_phost = tk.LabelFrame(self.party_host_frame, text=" Live Party Delay Graph ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=3)
-        dg_phost.pack(fill="x", **pad)
-        tk.Label(dg_phost, textvariable=self.delay_header_var, bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").pack(fill="x", padx=4, pady=(1, 1))
-        self._party_host_delay_canvas = tk.Canvas(dg_phost, width=480, height=55, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
-        self._party_host_delay_canvas.pack(fill="both", expand=True, padx=4, pady=(1, 2))
+        # Connected Joiners List with 1-Click Kick
+        lf = self._make_card(self.party_host_frame, title="Connected Joiners", accent=ACCENT)
+        lf.pack(fill="both", expand=True, **pad)
 
-        # Hotspot Quick Guide
-        hf = tk.LabelFrame(
-            self.party_host_frame, text=" How Party Mode Works with Mobile Hotspot ",
-            bg=BG, fg=FG_MUTED, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=4
-        )
-        hf.pack(fill="x", **pad)
+        j_hdr = tk.Frame(lf, bg=CARD_BG)
+        j_hdr.pack(fill="x", pady=(0, 6))
         tk.Label(
-            hf,
-            text=f"• Phone Hotspot: Turn on Hotspot on Phone 1 -> Connect {_HOST_LABEL} & other phones to it -> Open app on all phones!\n"
-                 f"• {_HOST_LABEL} Hotspot / Wi-Fi: Connect all phones to the same Wi-Fi or {_HOST_LABEL} Hotspot -> They auto-join here within 1s!",
-            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, justify="left", anchor="w"
-        ).pack(fill="x")
+            j_hdr, textvariable=self.party_status_var,
+            bg=CARD_BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w"
+        ).pack(side="left", fill="x", expand=True)
+        StudioButton(j_hdr, text="Sync", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=2, command=self._on_local_setting_changed).pack(side="right", padx=(4, 0))
+        StudioButton(j_hdr, text="Clear All", bg=ERROR_BG, fg=ERROR_COLOR, font=FONT_MONO_SM, padx=8, pady=2, command=self._clear_party_devices).pack(side="right")
+
+        self.party_joiners_container = tk.Frame(lf, bg=PANEL_BG, highlightbackground=BORDER_COL, highlightthickness=1, padx=6, pady=6)
+        self.party_joiners_container.pack(fill="both", expand=True)
+        self._party_empty_joiners_lbl = tk.Label(
+            self.party_joiners_container, text="No connected joiners yet",
+            bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, pady=10
+        )
+        self._party_empty_joiners_lbl.pack(fill="x")
+
+        # Compact Host Delay Graph
+        dg_phost = self._make_card(self.party_host_frame, title="Party Delay Graph", accent=FG_MUTED)
+        dg_phost.pack(fill="x")
+        tk.Label(dg_phost, textvariable=self.delay_header_var, bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_SM, anchor="w").pack(fill="x", pady=(0, 2))
+        self._party_host_delay_canvas = tk.Canvas(dg_phost, width=480, height=50, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
+        self._party_host_delay_canvas.pack(fill="x")
 
         # -------------------------------------------------------------
-        # 3. JOIN FRAME (Visible ONLY when user chooses JOIN)
+        # 3. STEP 2B: JOIN VIEW
         # -------------------------------------------------------------
         self.party_join_frame = tk.Frame(f, bg=BG)
-        # Hidden by default
 
         join_top_bar = tk.Frame(self.party_join_frame, bg=BG)
-        join_top_bar.pack(fill="x", padx=8, pady=(4, 2))
-        ttk.Button(join_top_bar, text="← Back to Party Menu", command=self._back_to_party_chooser).pack(side="left")
-        tk.Label(join_top_bar, text="🎧 Party Joiner Mode (Listen to Host)", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD).pack(side="left", padx=8)
+        join_top_bar.pack(fill="x", pady=(0, 8))
+        StudioButton(
+            join_top_bar, text="← Back", bg=CARD_BG, fg=FG_MUTED,
+            font=FONT_MONO_SM, padx=10, pady=4, command=self._back_to_party_chooser
+        ).pack(side="left")
+        tk.Label(join_top_bar, text="Join Party", bg=BG, fg=FG, font=FONT_MONO_LG).pack(side="left", padx=10)
         self._build_eq_corner_button(join_top_bar, "party_join", "Party Join Equalizer").pack(side="right")
 
-        # Discovered Hosts Section
-        jf_disc = tk.LabelFrame(
-            self.party_join_frame, text=" 📡 Discovered Party Hosts on Network (Auto-Found on Wi-Fi / Hotspot) ",
-            bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=6
-        )
-        jf_disc.pack(fill="both", expand=True, **pad)
-
-        tk.Label(
-            jf_disc, text="Double-click or click a host below to connect to its party broadcast:",
-            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w"
-        ).pack(fill="x", pady=(0, 4))
-
-        disc_list_frame = tk.Frame(jf_disc, bg=BG)
-        disc_list_frame.pack(fill="both", expand=True, pady=2)
-
-        disc_scrollbar = ttk.Scrollbar(disc_list_frame, orient="vertical")
-        disc_scrollbar.pack(side="right", fill="y")
-
-        self.party_join_discovered_listbox = tk.Listbox(
-            disc_list_frame, bg=PANEL_BG, fg=PRIMARY, selectbackground="#1E3A5F",
-            selectforeground="#FFFFFF", font=FONT_MONO, height=5, bd=1, relief="solid",
-            yscrollcommand=disc_scrollbar.set
-        )
-        self.party_join_discovered_listbox.pack(side="left", fill="both", expand=True)
-        disc_scrollbar.config(command=self.party_join_discovered_listbox.yview)
-        self.party_join_discovered_listbox.bind("<Double-Button-1>", lambda e: self._on_join_selected_host())
-        self.party_join_discovered_listbox.bind("<<ListboxSelect>>", self._on_select_discovered_host)
-
-        disc_btn_row = tk.Frame(jf_disc, bg=BG)
-        disc_btn_row.pack(fill="x", pady=(4, 0))
-        ttk.Button(disc_btn_row, text="🎯 Connect / Use Selected Host", command=self._on_join_selected_host).pack(side="left")
-        ttk.Button(disc_btn_row, text="↻ Rescan Hosts", command=self._on_rescan_party_hosts).pack(side="left", padx=6)
-
-        # Host Address & QR Link / Paste Section
-        jf_addr = tk.LabelFrame(
-            self.party_join_frame, text=" Party Host Address (Manual or QR Code / Link) ",
-            bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=6
-        )
+        # Paste Link / Manual Host Card + Join/Leave CTA
+        jf_addr = self._make_card(self.party_join_frame, title="Join by Link or Host IP", accent=PRIMARY)
         jf_addr.pack(fill="x", **pad)
 
-        addr_row = tk.Frame(jf_addr, bg=BG)
-        addr_row.pack(fill="x", pady=2)
-
-        tk.Label(addr_row, text="Host IP:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(0, 4))
+        addr_row = tk.Frame(jf_addr, bg=CARD_BG)
+        addr_row.pack(fill="x", pady=(0, 8))
+        StudioButton(
+            addr_row, text="Paste Join Link", bg=PRIMARY_BG, fg=PRIMARY_FG,
+            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_paste_party_join_link
+        ).pack(side="left", padx=(0, 10))
+        tk.Label(addr_row, text="Host", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(0, 4))
         self.party_join_host_ip_entry = tk.Entry(
-            addr_row, textvariable=self.party_join_host_ip_var, width=18,
-            bg=CARD_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM
+            addr_row, textvariable=self.party_join_host_ip_var, width=16,
+            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", bd=3, font=FONT_METRIC_SM
         )
-        self.party_join_host_ip_entry.pack(side="left", padx=(0, 6))
-
-        tk.Label(addr_row, text="Port:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(0, 4))
+        self.party_join_host_ip_entry.pack(side="left", padx=(0, 4))
+        tk.Label(addr_row, text=":", bg=CARD_BG, fg=FG_MUTED, font=FONT_METRIC_SM).pack(side="left")
         self.party_join_port_entry = tk.Entry(
             addr_row, textvariable=self.party_join_port_var, width=6,
-            bg=CARD_BG, fg=FG, insertbackground=FG, relief="solid", bd=1, font=FONT_MONO_SM
+            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", bd=3, font=FONT_METRIC_SM
         )
-        self.party_join_port_entry.pack(side="left", padx=(0, 6))
+        self.party_join_port_entry.pack(side="left", padx=(4, 0))
 
-        ttk.Button(addr_row, text="📋 Paste QR / Join Link", command=self._on_paste_party_join_link).pack(side="left", padx=(0, 6))
-
-        # Join Action Button & Status
         self.party_join_btn = StudioButton(
-            self.party_join_frame, text="🎧  JOIN PARTY STREAM (LISTEN TO HOST)",
+            jf_addr, text="Join Party Stream",
             bg=ACCENT_BG, fg=ACCENT, font=FONT_MONO_BOLD,
-            activebackground="#145C3E", activeforeground=ACCENT,
-            relief="raised", bd=2, padx=8, pady=6, cursor="hand2",
+            activebackground="#194E38", activeforeground=ACCENT_FG,
+            padx=12, pady=8, cursor="hand2",
             command=self._toggle_party_join,
         )
-        self.party_join_btn.pack(fill="x", padx=8, pady=6)
+        self.party_join_btn.pack(fill="x", pady=(0, 6))
 
         self.party_join_status_label = tk.Label(
-            self.party_join_frame, textvariable=self.party_join_status_var,
-            bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_BOLD, anchor="w", padx=8, pady=6, bd=1, relief="solid"
+            jf_addr, textvariable=self.party_join_status_var,
+            bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w", padx=8, pady=5,
+            highlightbackground=BORDER_COL, highlightthickness=1
         )
-        self.party_join_status_label.pack(fill="x", padx=8, pady=(0, 4))
+        self.party_join_status_label.pack(fill="x")
 
-        j_lock_card = tk.LabelFrame(
-            self.party_join_frame, text=" 🔒 Host-Controlled Stream Quality & Delay ",
-            bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=5
+        # Active Party Hosts Discovery Cards
+        jf_disc = self._make_card(self.party_join_frame, title="Active Party Hosts", accent=ACCENT)
+        jf_disc.pack(fill="both", expand=True, **pad)
+
+        disc_hdr = tk.Frame(jf_disc, bg=CARD_BG)
+        disc_hdr.pack(fill="x", pady=(0, 6))
+        tk.Label(
+            disc_hdr, text="Tap Join on a nearby host broadcasting audio:",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w"
+        ).pack(side="left")
+        StudioButton(disc_hdr, text="↻ Rescan", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=8, pady=3, command=self._on_rescan_party_hosts).pack(side="right")
+
+        self.party_hosts_container = tk.Frame(jf_disc, bg=PANEL_BG, highlightbackground=BORDER_COL, highlightthickness=1, padx=6, pady=6)
+        self.party_hosts_container.pack(fill="both", expand=True)
+        self._party_empty_hosts_lbl = tk.Label(
+            self.party_hosts_container, text="Scanning for active party hosts on Wi-Fi / Hotspot...",
+            bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, pady=12
         )
+        self._party_empty_hosts_lbl.pack(fill="x")
+
+        # Read-only Host Stream Badge + Delay Graph
+        j_lock_card = self._make_card(self.party_join_frame, title="Host Stream Badge", accent=FG_MUTED)
         j_lock_card.pack(fill="x", **pad)
         tk.Label(
             j_lock_card, textvariable=self.party_join_host_cfg_var,
-            bg=PANEL_BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w", justify="left", wraplength=480
-        ).pack(fill="x")
+            bg=CARD_BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w", justify="left", wraplength=480
+        ).pack(fill="x", pady=(0, 6))
+        tk.Label(j_lock_card, textvariable=self.delay_header_var, bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_SM, anchor="w").pack(fill="x", pady=(0, 2))
+        self._party_join_delay_canvas = tk.Canvas(j_lock_card, width=480, height=50, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
+        self._party_join_delay_canvas.pack(fill="x")
 
-        # Live Party Delay Graph for Joiner
-        dg_pjoin = tk.LabelFrame(self.party_join_frame, text=" Live Party Delay Graph ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=3)
-        dg_pjoin.pack(fill="x", padx=8, pady=(0, 4))
-        tk.Label(dg_pjoin, textvariable=self.delay_header_var, bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w").pack(fill="x", padx=4, pady=(1, 1))
-        self._party_join_delay_canvas = tk.Canvas(dg_pjoin, width=480, height=55, bg=PANEL_BG, highlightthickness=1, highlightbackground=BORDER_COL)
-        self._party_join_delay_canvas.pack(fill="both", expand=True, padx=4, pady=(1, 2))
+        # Collapsible Extend Party (Hotspot Repeater) Toggle Card
+        self.party_extend_card = self._make_card(self.party_join_frame, title="Extend Party (Hotspot Repeater)", accent=PRIMARY)
+        # Hidden until user joins a host
 
-        # 4. POST-JOIN EXTEND PARTY CARD (Hidden until successfully joined a host!)
-        self.party_extend_card = tk.LabelFrame(
-            self.party_join_frame, text=" 📡 Extend This Party (Hotspot Repeater) ",
-            bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=8, pady=6
-        )
-        # Hidden initially! Packed when user has joined a party!
-
+        ext_hdr = tk.Frame(self.party_extend_card, bg=CARD_BG)
+        ext_hdr.pack(fill="x")
         tk.Label(
-            self.party_extend_card,
-            text=f"You have joined the party! Turn on your {_HOST_LABEL} Hotspot / Wi-Fi and click Extend below to\n"
-                 "generate your own Extended Host IP & QR code so other phones can connect to you:",
-            bg=BG, fg=FG, font=FONT_MONO_SM, justify="left", anchor="w"
-        ).pack(fill="x", pady=(0, 4))
-
+            ext_hdr,
+            text=f"Share this stream over {_HOST_LABEL} Hotspot",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w"
+        ).pack(side="left", fill="x", expand=True)
         self.btn_party_extend = StudioButton(
-            self.party_extend_card,
-            text="[ 📡 EXTEND PARTY (GENERATE HOTSPOT QR & IP) ]",
-            bg=ACCENT_BG, fg=PRIMARY, font=FONT_MONO_BOLD,
-            activebackground="#145C3E", activeforeground=PRIMARY,
-            relief="raised", bd=2, padx=8, pady=5, cursor="hand2",
+            ext_hdr,
+            text="Enable Repeater",
+            bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_BOLD,
+            activebackground=PRIMARY_BG, activeforeground=PRIMARY_FG,
+            padx=10, pady=4, cursor="hand2",
             command=self._toggle_party_extend_pc
         )
-        self.btn_party_extend.pack(fill="x", pady=3)
+        self.btn_party_extend.pack(side="right")
 
-        self.party_extend_details_frame = tk.Frame(self.party_extend_card, bg=BG)
-        # Packed when extend is active!
-
+        self.party_extend_details_frame = tk.Frame(self.party_extend_card, bg=CARD_BG)
         self.party_extend_ip_label = tk.Label(
-            self.party_extend_details_frame, text="EXTENDED HOST IP: Detecting...",
-            bg="#102418", fg=ACCENT, font=FONT_MONO_BOLD, anchor="w", padx=8, pady=4, bd=1, relief="solid"
+            self.party_extend_details_frame, text="Repeater IP: Detecting...",
+            bg=ACCENT_BG, fg=ACCENT, font=FONT_METRIC_BOLD, anchor="w", padx=8, pady=5,
+            highlightbackground=BORDER_COL, highlightthickness=1
         )
-        self.party_extend_ip_label.pack(fill="x", pady=2)
+        self.party_extend_ip_label.pack(fill="x", pady=(8, 6))
 
-        self.party_extend_qr_label = tk.Label(self.party_extend_details_frame, bg="#FFFFFF")
-        self.party_extend_qr_label.pack(pady=4)
-
-        ttk.Button(self.party_extend_details_frame, text="↻ Refresh Extended IP & QR Code", command=self._refresh_party_extend_qr).pack(pady=2)
-
+        ext_qr_row = tk.Frame(self.party_extend_details_frame, bg=CARD_BG)
+        ext_qr_row.pack(fill="x")
+        self.party_extend_qr_label = tk.Label(ext_qr_row, bg="#FFFFFF")
+        self.party_extend_qr_label.pack(side="left", padx=(0, 10))
+        ext_meta = tk.Frame(ext_qr_row, bg=CARD_BG)
+        ext_meta.pack(side="left", fill="both", expand=True)
         self.party_extend_peers_label = tk.Label(
-            self.party_extend_details_frame, text="Extended Party Peers: Waiting for friends to connect/join...",
-            bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w", padx=8, pady=4
+            ext_meta, text="Repeater Peers: Waiting...",
+            bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w", padx=8, pady=6
         )
-        self.party_extend_peers_label.pack(fill="x", pady=2)
+        self.party_extend_peers_label.pack(fill="x", pady=(0, 6))
+        StudioButton(ext_meta, text="↻ Refresh Repeater IP & QR", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=8, pady=3, command=self._refresh_party_extend_qr).pack(anchor="w")
 
     # ------------------------------------------------------------------
-    # TAB 4: SETTINGS (Two-Way Synced Configs & Network Adapters)
+    # TAB 4: SETTINGS (Clean Defaults + Collapsible Advanced Drawer)
     # ------------------------------------------------------------------
 
     def _build_tab_settings(self) -> None:
-        f = self.tab_settings
-        pad = {"padx": 8, "pady": 4}
+        outer = self.tab_settings
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0, bd=0)
+        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
 
-        # 1. APPLICATION VERSION & UPDATES (TOP)
-        up_f = tk.LabelFrame(f, text=" Updates & Version ", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        f = tk.Frame(canvas, bg=BG)
+        win_id = canvas.create_window((0, 0), window=f, anchor="nw")
+
+        def _sync_scroll(_event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _sync_width(event):
+            canvas.itemconfigure(win_id, width=event.width)
+
+        f.bind("<Configure>", _sync_scroll)
+        canvas.bind("<Configure>", _sync_width)
+
+        def _on_wheel(event):
+            if str(self.notebook.select()) == str(self.tab_settings):
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        canvas.bind_all("<MouseWheel>", _on_wheel, add="+")
+
+        pad = {"padx": 0, "pady": (0, 8)}
+
+        # 1. Updates & Version
+        up_f = self._make_card(f, title="Updates & Version", accent=PRIMARY)
         up_f.pack(fill="x", **pad)
 
-        ver_row = tk.Frame(up_f, bg=BG)
-        ver_row.pack(fill="x", padx=4, pady=2)
-        build_str = f" (Build: {BUILD_SHA})" if BUILD_SHA != "dev" else ""
+        ver_row = tk.Frame(up_f, bg=CARD_BG)
+        ver_row.pack(fill="x", pady=(0, 4))
+        build_str = f" ({BUILD_SHA})" if BUILD_SHA != "dev" else ""
         tk.Label(
             ver_row, text=f"AirSpeaker v{APP_VERSION}{build_str}",
-            bg=BG, fg=ACCENT, font=FONT_MONO_BOLD
-        ).pack(side="left", padx=2)
+            bg=CARD_BG, fg=FG, font=FONT_MONO_BOLD
+        ).pack(side="left")
 
         self.btn_check_updates = StudioButton(
-            ver_row, text="🔄 Check for Updates", bg="#15222E", fg=PRIMARY,
-            font=FONT_MONO_BOLD, padx=8, pady=2, command=self._on_check_updates_manual
+            ver_row, text="Check for Updates", bg=PRIMARY_BG, fg=PRIMARY_FG,
+            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_check_updates_manual
         )
-        self.btn_check_updates.pack(side="right", padx=2)
+        self.btn_check_updates.pack(side="right")
 
         self.update_status_label = tk.Label(
-            up_f, text="Download location: Downloads/AirSpeaker",
-            bg=BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w"
+            up_f, text="Downloads folder: Downloads/AirSpeaker",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, anchor="w"
         )
-        self.update_status_label.pack(fill="x", padx=4, pady=(1, 2))
+        self.update_status_label.pack(fill="x")
 
         self.btn_download_update_settings = StudioButton(
-            up_f, text="⬇ Download Update", bg=ACCENT_BG, fg=ACCENT,
-            font=FONT_MONO_BOLD, padx=8, pady=4, command=self._on_click_update_now
+            up_f, text="Download Update", bg=ACCENT_BG, fg=ACCENT,
+            font=FONT_MONO_BOLD, padx=10, pady=5, command=self._on_click_update_now
         )
 
-        self.update_progress_frame = tk.Frame(up_f, bg=BG)
+        self.update_progress_frame = tk.Frame(up_f, bg=CARD_BG)
         self.update_progress_bar = ttk.Progressbar(self.update_progress_frame, mode="determinate")
-        self.update_progress_bar.pack(fill="x", padx=4, pady=2)
+        self.update_progress_bar.pack(fill="x", pady=(6, 4))
 
-        prog_detail_row = tk.Frame(self.update_progress_frame, bg=BG)
-        prog_detail_row.pack(fill="x", padx=4, pady=2)
-        self.update_progress_label = tk.Label(prog_detail_row, text="", bg=BG, fg=PRIMARY, font=FONT_MONO_SM, anchor="w")
+        prog_detail_row = tk.Frame(self.update_progress_frame, bg=CARD_BG)
+        prog_detail_row.pack(fill="x")
+        self.update_progress_label = tk.Label(prog_detail_row, text="", bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_SM, anchor="w")
         self.update_progress_label.pack(side="left", fill="x", expand=True)
         self.btn_cancel_update = StudioButton(
             prog_detail_row, text="Cancel", bg=ERROR_BG, fg=ERROR_COLOR,
-            font=FONT_MONO_SM, padx=6, pady=1, command=self._on_cancel_update_download, state="disabled"
+            font=FONT_MONO_SM, padx=8, pady=2, command=self._on_cancel_update_download, state="disabled"
         )
-        self.btn_cancel_update.pack(side="right", padx=2)
+        self.btn_cancel_update.pack(side="right")
 
-        self.update_done_actions_frame = tk.Frame(up_f, bg=BG)
+        self.update_done_actions_frame = tk.Frame(up_f, bg=CARD_BG)
         self.btn_install_update_now = StudioButton(
-            self.update_done_actions_frame, text="⚡ Install Now", bg=ACCENT_BG, fg=ACCENT,
-            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_click_install_downloaded_update
+            self.update_done_actions_frame, text="Install Now", bg=ACCENT_BG, fg=ACCENT,
+            font=FONT_MONO_BOLD, padx=10, pady=5, command=self._on_click_install_downloaded_update
         )
         self.btn_install_update_now.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self.btn_see_in_files = StudioButton(
-            self.update_done_actions_frame, text="📂 See in Files", bg="#15222E", fg=PRIMARY,
-            font=FONT_MONO_BOLD, padx=10, pady=4, command=self._on_click_see_in_files
+            self.update_done_actions_frame, text="Show in Folder", bg=PRIMARY_BG, fg=PRIMARY_FG,
+            font=FONT_MONO_BOLD, padx=10, pady=5, command=self._on_click_see_in_files
         )
         self.btn_see_in_files.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
-        # 2. AUDIO ENGINE & VIRTUAL SPEAKER
-        af = tk.LabelFrame(f, text=" Audio & Virtual Speaker ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        # 2. Audio & Automatic Virtual Routing
+        af = self._make_card(f, title="Audio & Virtual Speaker", accent=PRIMARY)
         af.pack(fill="x", **pad)
-        af.columnconfigure(1, weight=1)
 
-        tk.Label(af, text=f"{_HOST_LABEL} Capture:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=0, column=0, sticky="e", padx=4, pady=3)
-        self.audio_dev_combo = ttk.Combobox(af, state="readonly", font=FONT_MONO_SM)
-        self.audio_dev_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=3)
+        cap_row = tk.Frame(af, bg=CARD_BG)
+        cap_row.pack(fill="x", pady=(0, 6))
+        tk.Label(cap_row, text="Capture Source", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=13, anchor="w").pack(side="left")
+        self.audio_dev_combo = ttk.Combobox(cap_row, state="readonly", font=FONT_MONO_SM)
+        self.audio_dev_combo.pack(side="left", fill="x", expand=True, padx=(4, 6))
         self.audio_dev_combo.bind("<<ComboboxSelected>>", self._on_capture_source_selected)
-        ttk.Button(af, text="↻", width=3, command=self._refresh_all_devices).grid(row=0, column=2, padx=(2, 4), pady=3)
-
-        tk.Label(af, text="Opus Frame:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).grid(row=1, column=0, sticky="e", padx=4, pady=3)
-        frame_row = tk.Frame(af, bg=BG)
-        frame_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=4, pady=3)
-        self.frame_combo_tab2 = ttk.Combobox(frame_row, textvariable=self.frame_ms_var, values=FRAME_SIZES_MS, width=6, state="readonly", font=FONT_MONO_SM)
-        self.frame_combo_tab2.pack(side="left")
-        self.frame_combo_tab2.bind("<<ComboboxSelected>>", lambda e: self._on_frame_ms_changed())
-        tk.Label(frame_row, text=" ms", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left", padx=(2, 10))
-        ttk.Button(frame_row, text="📤 Sync Config to Remote", command=self._on_local_setting_changed).pack(side="right")
+        StudioButton(cap_row, text="↻", bg=INPUT_BG, fg=FG_MUTED, font=FONT_MONO_SM, padx=8, pady=3, command=self._refresh_all_devices).pack(side="right")
 
         self.virt_status_label = tk.Label(
             af, text="Checking AirSpeaker Virtual Speaker...",
-            bg=PANEL_BG, fg=ACCENT, font=FONT_MONO_SM, anchor="w", padx=6, pady=4
+            bg=PANEL_BG, fg=ACCENT, font=FONT_MONO_SM, anchor="w", padx=8, pady=6,
+            highlightbackground=BORDER_COL, highlightthickness=1
         )
-        self.virt_status_label.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=(4, 2))
+        self.virt_status_label.pack(fill="x", pady=(0, 6))
 
         virt_target_name = "BlackHole 2ch" if _IS_MAC else AIRSPEAKER_VIRTUAL_SPEAKER_NAME
         tk.Checkbutton(
             af,
-            text=f"🔇 Mute {_HOST_LABEL} speakers while serving (Route to {virt_target_name})",
+            text=f"Automatically route {_HOST_LABEL} audio to {virt_target_name} while serving",
             variable=self.use_virtual_speaker_var,
             command=self._on_use_virtual_speaker_toggled,
-            bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
+            bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, activebackground=CARD_BG, activeforeground=FG,
             font=FONT_MONO_SM, anchor="w",
-        ).grid(row=3, column=0, columnspan=3, sticky="w", padx=4, pady=2)
+        ).pack(anchor="w")
 
-        vs_btns = tk.Frame(af, bg=BG)
-        vs_btns.grid(row=4, column=0, columnspan=3, sticky="ew", padx=4, pady=(2, 2))
-        install_lbl = "📥 Install BlackHole" if _IS_MAC else ("🔧 Setup Virtual Sink" if _IS_LINUX else "🔧 Setup / Repair Virtual Speaker")
-        ttk.Button(vs_btns, text=install_lbl, command=self._install_driver).pack(side="left", padx=(0, 6))
-        ttk.Button(vs_btns, text="✕ Remove", command=self._remove_virtual_device).pack(side="left", padx=(0, 6))
-        ttk.Button(vs_btns, text="🔈 Restore Speakers", command=self._restore_pc_speakers).pack(side="left", padx=(0, 6))
-        if _IS_MAC:
-            ttk.Button(vs_btns, text="🎚 Audio MIDI", command=open_classic_sound_control_panel).pack(side="right", padx=(6, 0))
-            ttk.Button(vs_btns, text="🔊 Sound Settings", command=open_windows_sound_settings).pack(side="right")
-        elif _IS_LINUX:
-            ttk.Button(vs_btns, text="🔊 Sound Mixer", command=open_windows_sound_settings).pack(side="right")
-        else:
-            ttk.Button(vs_btns, text="🎚 App Volume", command=open_app_volume_settings).pack(side="right", padx=(6, 0))
-            ttk.Button(vs_btns, text="🔊 Sound Settings", command=open_windows_sound_settings).pack(side="right")
-
-        # 3. UNIVERSAL DEVICE EQUALIZER
-        uf = tk.LabelFrame(f, text=" Universal Master Equalizer ", bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        # 3. Universal Master Equalizer
+        uf = self._make_card(f, title="Universal Master Equalizer", accent=PRIMARY)
         uf.pack(fill="x", **pad)
         u_ctx = self._eq_manager.get_context("universal")
         self.univ_eq_tx_var = tk.BooleanVar(value=bool(u_ctx.get("apply_tx", False)))
@@ -1481,60 +1521,136 @@ class AirSpeakerApp:
             )
             self._on_eq_changed()
 
-        u_row = tk.Frame(uf, bg=BG)
-        u_row.pack(fill="x", padx=4, pady=2)
-        u_left = tk.Frame(u_row, bg=BG)
+        u_row = tk.Frame(uf, bg=CARD_BG)
+        u_row.pack(fill="x")
+        u_left = tk.Frame(u_row, bg=CARD_BG)
         u_left.pack(side="left", fill="x", expand=True)
         tk.Checkbutton(
-            u_left, text="Apply to Hosting & Serving (SERVE + PARTY HOST)",
-            variable=self.univ_eq_tx_var, bg=BG, fg=FG, selectcolor=INPUT_BG,
-            font=FONT_MONO_SM, command=_on_univ_scope_toggled
+            u_left, text="Apply to Outbound TX (Serve & Party Host)",
+            variable=self.univ_eq_tx_var, bg=CARD_BG, fg=FG, selectcolor=INPUT_BG,
+            activebackground=CARD_BG, font=FONT_MONO_SM, command=_on_univ_scope_toggled
         ).pack(anchor="w")
         tk.Checkbutton(
-            u_left, text="Apply to Playing & Joining (PLAY + PARTY JOIN)",
-            variable=self.univ_eq_rx_var, bg=BG, fg=FG, selectcolor=INPUT_BG,
-            font=FONT_MONO_SM, command=_on_univ_scope_toggled
+            u_left, text="Apply to Inbound RX (Play & Party Join)",
+            variable=self.univ_eq_rx_var, bg=CARD_BG, fg=FG, selectcolor=INPUT_BG,
+            activebackground=CARD_BG, font=FONT_MONO_SM, command=_on_univ_scope_toggled
         ).pack(anchor="w")
         self._build_eq_corner_button(u_row, "universal", "Universal 5-Band Equalizer").pack(side="right", anchor="ne", padx=(8, 0))
 
-        # 4. SYSTEM, TRAY & NETWORK
-        sf = tk.LabelFrame(f, text=" System & Network ", bg=BG, fg=FG, font=FONT_MONO_BOLD, bd=1, relief="solid", padx=6, pady=4)
+        # 4. General Preferences
+        sf = self._make_card(f, title="Behavior", accent=FG_MUTED)
         sf.pack(fill="x", **pad)
 
         self.tray_var = tk.BooleanVar(value=self.cfg.get("minimize_to_tray", True))
         tray_lbl = "Minimize to Dock on close" if _IS_MAC else "Minimize to system tray on close"
         tk.Checkbutton(
             sf, text=tray_lbl, variable=self.tray_var,
-            bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
+            bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, activebackground=CARD_BG, activeforeground=FG,
             font=FONT_MONO_SM, command=lambda: self._schedule_save_config(150),
-        ).pack(anchor="w", padx=4, pady=2)
+        ).pack(anchor="w", pady=(0, 2))
 
         vol_lbl = "Sync stream volume with macOS system volume" if _IS_MAC else (
-            "Sync stream volume with PipeWire/PulseAudio volume" if _IS_LINUX else
+            "Sync stream volume with PipeWire / PulseAudio volume" if _IS_LINUX else
             "Sync stream volume with Windows Sound Bar"
         )
         tk.Checkbutton(
             sf, text=vol_lbl, variable=self.sync_os_vol_var,
-            bg=BG, fg=FG, selectcolor=INPUT_BG, activebackground=BG, activeforeground=FG,
+            bg=CARD_BG, fg=FG, selectcolor=INPUT_BG, activebackground=CARD_BG, activeforeground=FG,
             font=FONT_MONO_SM, command=lambda: self._schedule_save_config(150),
-        ).pack(anchor="w", padx=4, pady=2)
+        ).pack(anchor="w")
 
-        net_row = tk.Frame(sf, bg=BG)
-        net_row.pack(fill="x", padx=4, pady=(4, 2))
-        tk.Label(net_row, text="Active IP:", bg=BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
-        tk.Label(net_row, textvariable=self.pc_self_ip_var, bg=BG, fg=PRIMARY, font=FONT_MONO_BOLD).pack(side="left", padx=(6, 12))
-        ttk.Button(net_row, text="↻ Refresh Network", command=self._refresh_adapters).pack(side="left")
+        # 5. Collapsible Advanced Drawer (Collapsed by default to keep UI clean)
+        adv_card = self._make_card(f, accent=FG_MUTED)
+        adv_card.pack(fill="x", **pad)
 
+        adv_hdr = tk.Frame(adv_card, bg=CARD_BG)
+        adv_hdr.pack(fill="x")
+        self.btn_settings_advanced_toggle = StudioButton(
+            adv_hdr, text="▸  Advanced (Network Adapters, Ports, Driver Tools)",
+            bg=CARD_BG, fg=PRIMARY, activebackground=INPUT_BG, activeforeground=PRIMARY_FG,
+            font=FONT_MONO_BOLD, padx=4, pady=4, command=self._toggle_settings_advanced
+        )
+        self.btn_settings_advanced_toggle.pack(side="left", fill="x", expand=True)
+
+        self.settings_advanced_frame = tk.Frame(adv_card, bg=CARD_BG)
+        # Packed dynamically when expanded
+
+        # Active IP & Adapter Selector (Auto-selected smartly; override here if needed)
+        adp_row = tk.Frame(self.settings_advanced_frame, bg=CARD_BG)
+        adp_row.pack(fill="x", pady=(8, 4))
+        tk.Label(adp_row, text="Adapter", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=12, anchor="w").pack(side="left")
+        self.adapter_combo = ttk.Combobox(adp_row, state="readonly", font=FONT_MONO_SM)
+        self.adapter_combo.pack(side="left", fill="x", expand=True, padx=(4, 6))
+        self.adapter_combo.bind("<<ComboboxSelected>>", self._on_adapter_selected)
+        StudioButton(adp_row, text="↻ Refresh", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=3, command=self._refresh_adapters).pack(side="right")
+
+        ip_self_row = tk.Frame(self.settings_advanced_frame, bg=CARD_BG)
+        ip_self_row.pack(fill="x", pady=(0, 6))
+        tk.Label(ip_self_row, text="Listen Port", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=12, anchor="w").pack(side="left")
+        tk.Label(ip_self_row, textvariable=self.pc_self_ip_var, bg=CARD_BG, fg=PRIMARY, font=FONT_METRIC_BOLD).pack(side="left", padx=(4, 2))
+        tk.Label(ip_self_row, text=":", bg=CARD_BG, fg=FG_MUTED, font=FONT_METRIC_BOLD).pack(side="left")
+        self.pc_port_entry = tk.Entry(
+            ip_self_row, textvariable=self.pc_listen_port_var, width=6,
+            bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", bd=3, font=FONT_METRIC_SM
+        )
+        self.pc_port_entry.pack(side="left", padx=(2, 6))
+        self.pc_port_entry.bind("<Return>", lambda e: self._on_pc_listen_port_applied())
+        StudioButton(ip_self_row, text="Apply Port", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=8, pady=2, command=self._on_pc_listen_port_applied).pack(side="left", padx=(0, 4))
+        StudioButton(ip_self_row, text="Copy IP:Port", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=2, command=self._copy_pc_ip_port).pack(side="left")
+
+        self.adapter_listbox = tk.Listbox(
+            self.settings_advanced_frame, bg=PANEL_BG, fg=FG_MUTED, selectbackground=PRIMARY_BG,
+            font=FONT_METRIC_SM, height=3, bd=0, highlightthickness=1, highlightbackground=BORDER_COL
+        )
+        self.adapter_listbox.pack(fill="x", pady=(0, 8))
+
+        # Opus Frame Size & Manual Config Sync
+        frame_row = tk.Frame(self.settings_advanced_frame, bg=CARD_BG)
+        frame_row.pack(fill="x", pady=(0, 8))
+        tk.Label(frame_row, text="Opus Frame", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM, width=12, anchor="w").pack(side="left")
+        self.frame_combo_tab2 = ttk.Combobox(frame_row, textvariable=self.frame_ms_var, values=FRAME_SIZES_MS, width=6, state="readonly", font=FONT_METRIC_SM)
+        self.frame_combo_tab2.pack(side="left", padx=(4, 4))
+        self.frame_combo_tab2.bind("<<ComboboxSelected>>", lambda e: self._on_frame_ms_changed())
+        tk.Label(frame_row, text="ms", bg=CARD_BG, fg=FG_MUTED, font=FONT_MONO_SM).pack(side="left")
+        StudioButton(frame_row, text="Sync Config to Remote", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=8, pady=3, command=self._on_local_setting_changed).pack(side="right")
+
+        # Virtual Driver Tools & OS Audio Controls
+        vs_btns = tk.Frame(self.settings_advanced_frame, bg=CARD_BG)
+        vs_btns.pack(fill="x", pady=(0, 8))
+        install_lbl = "Install BlackHole" if _IS_MAC else ("Setup Virtual Sink" if _IS_LINUX else "Repair Virtual Driver")
+        StudioButton(vs_btns, text=install_lbl, bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=3, command=self._install_driver).pack(side="left", padx=(0, 6))
+        StudioButton(vs_btns, text="Remove Driver", bg=ERROR_BG, fg=ERROR_COLOR, font=FONT_MONO_SM, padx=8, pady=3, command=self._remove_virtual_device).pack(side="left", padx=(0, 6))
+        StudioButton(vs_btns, text="Restore Speakers", bg=INPUT_BG, fg=ACCENT, font=FONT_MONO_SM, padx=8, pady=3, command=self._restore_pc_speakers).pack(side="left", padx=(0, 6))
+        StudioButton(vs_btns, text="Sound Settings", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=3, command=open_windows_sound_settings).pack(side="right")
+
+        # Firewall + Permissions + Sync Rev
+        fw_row = tk.Frame(self.settings_advanced_frame, bg=CARD_BG)
+        fw_row.pack(fill="x")
+        StudioButton(fw_row, text="Firewall (UDP 5004/5005)", bg=INPUT_BG, fg=PRIMARY, font=FONT_MONO_SM, padx=8, pady=3, command=self._show_firewall_dialog).pack(side="left")
         if _IS_MAC:
             def _open_mac_permissions():
                 try:
                     subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"])
                 except Exception:
                     subprocess.Popen(["open", "-a", "System Settings"])
-            ttk.Button(net_row, text="🔥 Firewall (UDP 5004/5005)", command=self._show_firewall_dialog).pack(side="right", padx=(6, 0))
-            ttk.Button(net_row, text="🔒 Permissions", command=_open_mac_permissions).pack(side="right")
+            StudioButton(fw_row, text="macOS Audio Permissions", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=3, command=_open_mac_permissions).pack(side="left", padx=(6, 0))
+        elif _IS_WIN:
+            StudioButton(fw_row, text="App Volume Routing", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=8, pady=3, command=open_app_volume_settings).pack(side="left", padx=(6, 0))
+
+        self.sync_rev_label = tk.Label(
+            fw_row, text=f"Sync Rev: {self._config_rev}",
+            bg=CARD_BG, fg=FG_MUTED, font=FONT_METRIC_SM
+        )
+        self.sync_rev_label.pack(side="right")
+
+    def _toggle_settings_advanced(self) -> None:
+        self._settings_advanced_open = not self._settings_advanced_open
+        if self._settings_advanced_open:
+            self.btn_settings_advanced_toggle.config(text="▾  Advanced (Network Adapters, Ports, Driver Tools)")
+            self.settings_advanced_frame.pack(fill="x")
         else:
-            ttk.Button(net_row, text="🔥 Firewall (UDP 5004/5005)", command=self._show_firewall_dialog).pack(side="right")
+            self.btn_settings_advanced_toggle.config(text="▸  Advanced (Network Adapters, Ports, Driver Tools)")
+            self.settings_advanced_frame.pack_forget()
 
     def _check_virtual_device_status(self) -> None:
         devs = detect_virtual_devices()
@@ -1569,18 +1685,15 @@ class AirSpeakerApp:
 
         if hasattr(self, "serve_vs_status_lbl"):
             if has_as_virt and default_is_16ch:
-                self.serve_vs_status_lbl.config(text=hint_16ch, fg="#FFB300")
-                self.serve_vs_create_btn.pack_forget()
-                self.serve_vs_chk.pack(side="left", padx=4)
+                self.serve_vs_status_lbl.config(text="Switch output from 16ch to 2ch", fg=WARN)
             elif has_as_virt:
-                self.serve_vs_status_lbl.config(text="✔ Virtual Speaker Ready", fg=ACCENT)
-                self.serve_vs_create_btn.pack_forget()
-                self.serve_vs_chk.pack(side="left", padx=4)
+                self.serve_vs_status_lbl.config(text="Ready", fg=ACCENT)
             else:
-                self.serve_vs_status_lbl.config(text="⚠ Virtual Speaker unavailable", fg="#FFB300")
-                self.serve_vs_chk.pack_forget()
-                self.serve_vs_create_btn.config(text="Install BlackHole" if _IS_MAC else "Setup Virtual Speaker")
-                self.serve_vs_create_btn.pack(side="right", padx=6, pady=2)
+                self.serve_vs_status_lbl.config(text="Auto-setup on Serve", fg=FG_MUTED)
+            if hasattr(self, "serve_vs_create_btn"):
+                self.serve_vs_create_btn.pack_forget()
+            if hasattr(self, "serve_vs_chk") and not self.serve_vs_chk.winfo_ismapped():
+                self.serve_vs_chk.pack(side="left")
 
     def _select_virtual_or_default_capture(self) -> None:
         self._refresh_audio_devices()
@@ -1649,25 +1762,6 @@ class AirSpeakerApp:
 
         threading.Thread(target=_worker, name="AutoVirtProvision", daemon=True).start()
 
-
-
-    def _auto_select_virtual_capture(self) -> None:
-        self._refresh_audio_devices()
-        for i, d in enumerate(self._audio_devices):
-            name_l = d.get("name", "").lower()
-            if any(k in name_l for k in ("cable", "blackhole", "soundflower", "multi-output", "virtual", "airspeaker", "phonespeaker", "vb-audio")):
-                self.audio_dev_combo.current(i + 1)
-                self._on_capture_source_selected()
-                messagebox.showinfo(
-                    "Virtual Capture Selected",
-                    f"{_HOST_LABEL} Capture Source set to:\n\n  → {d['name']}",
-                )
-                return
-        messagebox.showwarning(
-            "Virtual Speaker Not Found",
-            "No virtual speaker loopback was found. Using Default System Loopback instead.",
-        )
-
     def _refresh_all_devices(self) -> None:
         self._refresh_adapters()
         if self.use_virtual_speaker_var.get() and (self._normal_streaming or self._party_streaming):
@@ -1708,16 +1802,14 @@ class AirSpeakerApp:
                 self.adapter_listbox.insert(tk.END, f"  {a['name']:<24} {a['ip']:<16} [{st}]")
         if entries:
             saved = self.cfg.get("adapter_name", "")
-            found = False
-            for i, a in enumerate(adapters):
-                if a["name"] == saved:
-                    self.adapter_combo.current(i)
-                    self.pc_self_ip_var.set(a.get("ip", "Unknown"))
-                    found = True
-                    break
-            if not found:
-                self.adapter_combo.current(0)
-                self.pc_self_ip_var.set(adapters[0].get("ip", "Unknown") if adapters else "Unknown")
+            best_idx = 0
+            if saved:
+                for i, a in enumerate(adapters):
+                    if a["name"] == saved and (a.get("is_up") or not any(x.get("is_up") for x in adapters)):
+                        best_idx = i
+                        break
+            self.adapter_combo.current(best_idx)
+            self.pc_self_ip_var.set(adapters[best_idx].get("ip", "Unknown"))
         else:
             self.pc_self_ip_var.set("No Network")
 
@@ -1857,57 +1949,80 @@ class AirSpeakerApp:
         if n == 0:
             cur = self.ip_var.get().strip()
             if cur:
-                self.party_status_var.set(f"🎉 Party: 1 Device ({cur})")
+                self.party_status_var.set(f"1 Device ({cur})")
             else:
-                self.party_status_var.set("🎉 Party Mode: Waiting for devices to join...")
+                self.party_status_var.set("Waiting for devices to join...")
         else:
-            dev_str = ", ".join(f"{d['name']} ({ip})" for ip, d in snapshot)
-            self.party_status_var.set(f"🎉 {n} Joined: {dev_str}")
+            self.party_status_var.set(f"{n} Connected")
             if self._party_view_state == "HOST" and self.party_mode_var.get() and not self._manual_ip_override:
                 first_ip, first_info = snapshot[0]
                 first_name = first_info["name"]
                 self.conn_device_name_var.set(f"{first_name} (+{n-1} party)" if n > 1 else first_name)
-                self.conn_device_ip_var.set(f"{first_ip}  •  PARTY ACTIVE")
+                self.conn_device_ip_var.set(f"{first_ip} • Party Active")
 
-        if hasattr(self, "party_listbox"):
-            selected_ip = None
-            prev_sel = self.party_listbox.curselection()
-            if prev_sel and prev_sel[0] < self.party_listbox.size():
-                sel_text = self.party_listbox.get(prev_sel[0])
-                for dev_ip, _ in snapshot:
-                    if f"{dev_ip}:" in sel_text:
-                        selected_ip = dev_ip
-                        break
-
-            self.party_listbox.delete(0, tk.END)
-            reselect_idx = -1
-            for idx, (dev_ip, dev_info) in enumerate(snapshot, start=1):
-                if dev_info.get("manual", False):
-                    state_tag = "MANUAL"
-                else:
-                    age = max(0.0, now - dev_info["last_seen"])
-                    state_tag = "ONLINE" if age < 5.0 else f"IDLE ({int(age)}s ago)"
-                self.party_listbox.insert(
-                    tk.END,
-                    f" #{idx}  {dev_info['name']:<20} •  {dev_ip}:{dev_info['port']}  •  {state_tag}"
-                )
-                if dev_ip == selected_ip:
-                    reselect_idx = idx - 1
-            if reselect_idx >= 0:
-                self.party_listbox.selection_set(reselect_idx)
+        if getattr(self, "party_joiners_container", None) is not None:
+            for child in list(self.party_joiners_container.winfo_children()):
+                child.destroy()
+            if not snapshot:
+                tk.Label(
+                    self.party_joiners_container, text="No connected joiners yet",
+                    bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, pady=10
+                ).pack(fill="x")
+            else:
+                for dev_ip, dev_info in snapshot:
+                    if dev_info.get("manual", False):
+                        state_tag = "Manual"
+                        tag_col = PRIMARY
+                    else:
+                        age = max(0.0, now - dev_info["last_seen"])
+                        state_tag = "Live" if age < 5.0 else f"Idle ({int(age)}s)"
+                        tag_col = ACCENT if age < 5.0 else WARN
+                    row = tk.Frame(
+                        self.party_joiners_container, bg=CARD_BG,
+                        highlightbackground=BORDER_COL, highlightthickness=1, padx=8, pady=5
+                    )
+                    row.pack(fill="x", pady=2)
+                    info_lbl = tk.Label(
+                        row,
+                        text=f"{dev_info['name']}  •  {dev_ip}:{dev_info['port']}",
+                        bg=CARD_BG, fg=FG, font=FONT_MONO_SM, anchor="w"
+                    )
+                    info_lbl.pack(side="left", fill="x", expand=True)
+                    tk.Label(row, text=state_tag, bg=CARD_BG, fg=tag_col, font=FONT_UI_XS, padx=8).pack(side="left")
+                    StudioButton(
+                        row, text="Kick", bg=ERROR_BG, fg=ERROR_COLOR,
+                        activebackground="#5A2229", activeforeground="#FFFFFF",
+                        font=FONT_MONO_SM, padx=9, pady=2, cursor="hand2",
+                        command=lambda target_ip=dev_ip: self._kick_party_device(target_ip),
+                    ).pack(side="right")
 
         if hasattr(self, "party_extend_peers_label"):
             ext_peers = [f"{d['name']} ({ip})" for ip, d in snapshot]
             if ext_peers:
                 self.party_extend_peers_label.config(
-                    text=f"Extended Peers ({len(ext_peers)}): {', '.join(ext_peers)} • Re-broadcasting",
+                    text=f"Repeater Peers ({len(ext_peers)}): {', '.join(ext_peers)}",
                     fg=ACCENT
                 )
             else:
                 self.party_extend_peers_label.config(
-                    text="Extended Party Peers: Waiting for friends to connect/join...",
+                    text="Repeater Peers: Waiting for devices...",
                     fg=FG_MUTED
                 )
+
+    def _kick_party_device(self, ip_to_remove: str) -> None:
+        if not ip_to_remove:
+            return
+        with self._party_lock:
+            removed = self._party_devices.pop(ip_to_remove, None)
+        if removed is not None:
+            if self._udp_sender:
+                self._udp_sender.remove_party_target(ip_to_remove)
+            send_control_message(
+                ip_to_remove,
+                {"type": "PARTY_KICK", "target_ip": ip_to_remove, "reason": "Removed by party host"},
+                CONTROL_PORT,
+            )
+            self._refresh_party_ui()
 
     def _on_add_party_device_manual(self, event=None) -> None:
         raw = self.party_add_ip_var.get().strip()
@@ -1933,27 +2048,10 @@ class AirSpeakerApp:
         send_control_message(raw, self._get_current_config(), CONTROL_PORT)
 
     def _remove_selected_party_device(self) -> None:
-        if not hasattr(self, "party_listbox"):
-            return
-        sel = self.party_listbox.curselection()
-        if not sel:
-            return
-        idx = sel[0]
-        ip_to_remove = None
         with self._party_lock:
             ips = list(self._party_devices.keys())
-            if 0 <= idx < len(ips):
-                ip_to_remove = ips[idx]
-                self._party_devices.pop(ip_to_remove, None)
-        if ip_to_remove:
-            if self._udp_sender:
-                self._udp_sender.remove_party_target(ip_to_remove)
-            send_control_message(
-                ip_to_remove,
-                {"type": "PARTY_KICK", "target_ip": ip_to_remove, "reason": "Removed by party host"},
-                CONTROL_PORT,
-            )
-            self._refresh_party_ui()
+        if ips:
+            self._kick_party_device(ips[-1])
 
     def _clear_party_devices(self) -> None:
         with self._party_lock:
@@ -2041,9 +2139,9 @@ class AirSpeakerApp:
                 self.party_extend_details_frame.pack(fill="x", expand=True)
             if hasattr(self, "btn_party_extend"):
                 self.btn_party_extend.config(
-                    text="[ ■ STOP EXTENDING PARTY ]",
+                    text="Disable Repeater",
                     bg=ERROR_BG, fg=ERROR_COLOR,
-                    activebackground="#B3261E", activeforeground=ERROR_COLOR
+                    activebackground="#5A2229", activeforeground="#FFFFFF"
                 )
             self._refresh_party_extend_qr()
         else:
@@ -2057,9 +2155,9 @@ class AirSpeakerApp:
                 self.party_extend_details_frame.pack_forget()
             if hasattr(self, "btn_party_extend"):
                 self.btn_party_extend.config(
-                    text="[ 📡 EXTEND PARTY (GENERATE HOTSPOT QR & IP) ]",
-                    bg=ACCENT_BG, fg=PRIMARY,
-                    activebackground="#145C3E", activeforeground=PRIMARY
+                    text="Enable Repeater",
+                    bg=INPUT_BG, fg=PRIMARY,
+                    activebackground=PRIMARY_BG, activeforeground=PRIMARY_FG
                 )
         self._refresh_party_ui()
 
@@ -2146,7 +2244,7 @@ class AirSpeakerApp:
             pass
 
         if hasattr(self, "party_host_ip_label"):
-            self.party_host_ip_label.config(text=f"HOST IP ADDRESS: {bind_ip} : {AUDIO_PORT}")
+            self.party_host_ip_label.config(text=f"Host IP: {bind_ip} : {AUDIO_PORT}")
 
         if not hasattr(self, "party_qr_label") or not _QR_AVAILABLE or Image is None or ImageTk is None:
             return
@@ -2164,9 +2262,9 @@ class AirSpeakerApp:
             qr.add_data(uri)
             qr.make(fit=True)
             img = qr.make_image(fill_color="#000000", back_color="#FFFFFF").convert("RGB")
-            img = img.resize((120, 120), Image.Resampling.NEAREST)
+            img = img.resize((112, 112), Image.Resampling.NEAREST)
             self._party_qr_photo = ImageTk.PhotoImage(img)
-            self.party_qr_label.config(image=self._party_qr_photo, width=120, height=120)
+            self.party_qr_label.config(image=self._party_qr_photo, width=112, height=112)
             self.party_qr_label.bind("<Button-1>", lambda e: self._copy_party_join_link(uri))
             self.party_qr_label.config(cursor="hand2")
         except Exception as exc:
@@ -2198,7 +2296,7 @@ class AirSpeakerApp:
                     return (host, port)
             except Exception:
                 pass
-        for p in ("http://", "https://", "udp://", "airspeaker://", "phonespeaker://"):
+        for p in ("http://", "https://", "udp://", "airspeaker://"):
             if raw.lower().startswith(p):
                 raw = raw[len(p):].strip()
         raw = raw.split("/")[0].strip()
@@ -2271,72 +2369,88 @@ class AirSpeakerApp:
             send_control_message(t, probe, CONTROL_PORT)
 
     def _on_notebook_tab_changed(self, event=None) -> None:
+        self._sync_pill_tab_styles()
         if self._is_party_join_discovering():
             self._send_party_discover_probe()
             self._refresh_discovered_hosts_ui()
         elif not self._party_joined_active:
             self._discovered_party_hosts.clear()
             self._refresh_discovered_hosts_ui()
+        # Immediately repaint the newly visible tab's delay graph if history exists
+        if getattr(self, "_delay_history", None):
+            try:
+                est_total, _ = self._compute_expected_delay_ms()
+                tgt = float(self.custom_buffer_var.get() or 30.0)
+                cur = float(self._delay_history[-1])
+                self._draw_delay_graph(cur, tgt, est_total, int(self._phone_stats.get("lost_packets", 0) or 0), append_history=False)
+            except Exception:
+                pass
 
     def _on_rescan_party_hosts(self) -> None:
         self._send_party_discover_probe()
         self._refresh_discovered_hosts_ui()
 
+    def _join_discovered_host(self, ip: str, port: int = AUDIO_PORT) -> None:
+        if self._party_joined_active:
+            self._stop_party_join()
+        self.party_join_host_ip_var.set(ip)
+        self.party_join_port_var.set(str(port))
+        self._start_party_join()
+
     def _refresh_discovered_hosts_ui(self) -> None:
-        if not hasattr(self, "party_join_discovered_listbox"):
+        container = getattr(self, "party_hosts_container", None)
+        if container is None:
             return
         now = time.monotonic()
         to_del = [ip for ip, data in self._discovered_party_hosts.items() if (now - data.get("last_seen", 0)) > 6.0]
         for ip in to_del:
             self._discovered_party_hosts.pop(ip, None)
 
-        cur_sel = self.party_join_discovered_listbox.curselection()
-        selected_ip = None
-        if cur_sel and cur_sel[0] < self.party_join_discovered_listbox.size():
-            item_text = self.party_join_discovered_listbox.get(cur_sel[0])
-            for ip in self._discovered_party_hosts.keys():
-                if ip in item_text:
-                    selected_ip = ip
-                    break
+        for child in list(container.winfo_children()):
+            child.destroy()
 
-        self.party_join_discovered_listbox.delete(0, tk.END)
         if not self._discovered_party_hosts:
-            self.party_join_discovered_listbox.insert(tk.END, "  (No party hosts broadcasting yet — waiting for active hosts...)")
+            tk.Label(
+                container, text="No active party hosts detected yet — tap Rescan or paste a join link",
+                bg=PANEL_BG, fg=FG_MUTED, font=FONT_MONO_SM, pady=12
+            ).pack(fill="x")
         else:
-            idx_to_reselect = -1
-            for i, (ip, data) in enumerate(self._discovered_party_hosts.items()):
+            cur_ip = self.party_join_host_ip_var.get().strip()
+            for ip, data in self._discovered_party_hosts.items():
                 name = data.get("name", "Host")
-                port = data.get("port", AUDIO_PORT)
-                self.party_join_discovered_listbox.insert(tk.END, f"  📡 {name}  •  {ip}:{port}")
-                if ip == selected_ip or ip == self.party_join_host_ip_var.get().strip():
-                    idx_to_reselect = i
-            if idx_to_reselect >= 0:
-                self.party_join_discovered_listbox.selection_set(idx_to_reselect)
+                port = int(data.get("port", AUDIO_PORT))
+                is_active = self._party_joined_active and (ip == cur_ip)
+                card = tk.Frame(
+                    container, bg=CARD_BG,
+                    highlightbackground=ACCENT if is_active else BORDER_COL,
+                    highlightthickness=1, padx=8, pady=6
+                )
+                card.pack(fill="x", pady=2)
+                info = tk.Label(
+                    card, text=f"{name}  •  {ip}:{port}",
+                    bg=CARD_BG, fg=ACCENT if is_active else FG, font=FONT_MONO_SM, anchor="w"
+                )
+                info.pack(side="left", fill="x", expand=True)
+                StudioButton(
+                    card,
+                    text="Leave" if is_active else "Join",
+                    bg=ERROR_BG if is_active else ACCENT_BG,
+                    fg=ERROR_COLOR if is_active else ACCENT,
+                    font=FONT_MONO_BOLD, padx=10, pady=2, cursor="hand2",
+                    command=(self._stop_party_join if is_active else lambda h=ip, p=port: self._join_discovered_host(h, p)),
+                ).pack(side="right")
 
     def _on_select_discovered_host(self, event=None) -> None:
-        if not hasattr(self, "party_join_discovered_listbox"):
-            return
-        sel = self.party_join_discovered_listbox.curselection()
-        if not sel:
-            return
-        item = self.party_join_discovered_listbox.get(sel[0])
-        for ip, data in self._discovered_party_hosts.items():
-            if ip in item:
-                self.party_join_host_ip_var.set(ip)
-                self.party_join_port_var.set(str(data.get("port", AUDIO_PORT)))
-                break
+        if not self.party_join_host_ip_var.get().strip() and self._discovered_party_hosts:
+            first_ip = next(iter(self._discovered_party_hosts))
+            self.party_join_host_ip_var.set(first_ip)
+            self.party_join_port_var.set(str(self._discovered_party_hosts[first_ip].get("port", AUDIO_PORT)))
 
     def _on_join_selected_host(self) -> None:
         if self._party_joined_active:
             self._stop_party_join()
             return
         self._on_select_discovered_host()
-        if not self.party_join_host_ip_var.get().strip():
-            # If no selection in listbox, try the first discovered host if available
-            if self._discovered_party_hosts:
-                first_ip = next(iter(self._discovered_party_hosts))
-                self.party_join_host_ip_var.set(first_ip)
-                self.party_join_port_var.set(str(self._discovered_party_hosts[first_ip].get("port", AUDIO_PORT)))
         if not self.party_join_host_ip_var.get().strip():
             self._on_paste_party_join_link()
             return
@@ -2418,13 +2532,14 @@ class AirSpeakerApp:
             pass
 
         self.party_join_btn.config(
-            text="🛑  LEAVE PARTY STREAM", bg=ERROR_BG, fg=ERROR_COLOR,
-            activebackground="#B3261E", activeforeground=ERROR_COLOR
+            text="Leave Party", bg=ERROR_BG, fg=ERROR_COLOR,
+            activebackground="#5A2229", activeforeground="#FFFFFF"
         )
-        self.party_join_status_var.set(f"🎧 Connected to Host {host_ip}:{port} • Receiving party sound...")
+        self.party_join_status_var.set(f"Connected to {host_ip}:{port}")
         self._party_joined_active = True
         if hasattr(self, "party_extend_card"):
-            self.party_extend_card.pack(fill="x", padx=8, pady=6)
+            self.party_extend_card.pack(fill="x", pady=(0, 8))
+        self._refresh_discovered_hosts_ui()
         logger.info("Joined party at %s:%d", host_ip, port)
 
     def _stop_party_join(self) -> None:
@@ -2460,8 +2575,8 @@ class AirSpeakerApp:
             self._party_relay_sock = None
         if hasattr(self, "party_join_btn"):
             self.party_join_btn.config(
-                text="🎧  JOIN PARTY STREAM (LISTEN TO HOST)", bg=ACCENT_BG, fg=ACCENT,
-                activebackground="#145C3E", activeforeground=ACCENT
+                text="Join Party Stream", bg=ACCENT_BG, fg=ACCENT,
+                activebackground="#194E38", activeforeground=ACCENT_FG
             )
         self._party_joined_active = False
         self.party_extend_var.set(False)
@@ -2473,13 +2588,14 @@ class AirSpeakerApp:
             self.party_extend_details_frame.pack_forget()
         if hasattr(self, "btn_party_extend"):
             self.btn_party_extend.config(
-                text="[ 📡 EXTEND PARTY (GENERATE HOTSPOT QR & IP) ]",
-                bg=ACCENT_BG, fg=PRIMARY,
-                activebackground="#145C3E", activeforeground=PRIMARY
+                text="Enable Repeater",
+                bg=INPUT_BG, fg=PRIMARY,
+                activebackground=PRIMARY_BG, activeforeground=PRIMARY_FG
             )
-        self.party_join_status_var.set("🎧 Joiner Standby: Select an active host above or paste a party link")
+        self.party_join_status_var.set("Standby — Select an active host below or paste a join link")
         if hasattr(self, "party_join_status_label"):
             self.party_join_status_label.config(fg=PRIMARY)
+        self._refresh_discovered_hosts_ui()
         logger.info("Left party stream")
 
     def _on_party_join_stats(self, pps: int) -> None:
@@ -2672,7 +2788,7 @@ class AirSpeakerApp:
             return
 
         self._config_rev += 1
-        self.sync_rev_label.config(text=f"SYNC REV: {self._config_rev}")
+        self.sync_rev_label.config(text=f"Sync Rev: {self._config_rev}")
         cfg = self._get_current_config()
         self._schedule_save_config(250)
 
@@ -3025,7 +3141,7 @@ class AirSpeakerApp:
         self._suppress_sync = True
         try:
             self._config_rev = max(self._config_rev, incoming_rev)
-            self.sync_rev_label.config(text=f"SYNC REV: {self._config_rev}")
+            self.sync_rev_label.config(text=f"Sync Rev: {self._config_rev}")
 
             if dev_name and dev_name != "Android" and not self._party_joined_active:
                 self._connected_phone_name = dev_name
@@ -3203,6 +3319,20 @@ class AirSpeakerApp:
             self._stop_stream(from_party=True)
 
         if self.use_virtual_speaker_var.get():
+            if not has_airspeaker_virtual_speaker():
+                if not getattr(self, "_virt_provisioning_inflight", False):
+                    self._virt_provisioning_inflight = True
+                    self._pending_serve_start_as_party = bool(as_party)
+                    if as_party and hasattr(self, "party_start_btn"):
+                        self.party_start_btn.config(text="Setting up Virtual Speaker...", bg=PRIMARY_BG, fg=PRIMARY_FG)
+                    elif hasattr(self, "start_btn"):
+                        self.start_btn.config(text="Setting up Virtual Speaker...", bg=PRIMARY_BG, fg=PRIMARY_FG)
+                    self._status_set("Setting up AirSpeaker Virtual Speaker...", PRIMARY)
+                    self._run_virtual_provision_bg(silent=True)
+                else:
+                    self._pending_serve_start_as_party = bool(as_party)
+                return
+
             activated = VirtualOutputRouter.activate_virtual_output(self.cfg)
             if activated:
                 time.sleep(0.25)
@@ -3300,14 +3430,14 @@ class AirSpeakerApp:
                 self._control_listener.set_party_mode(True)
             if hasattr(self, "party_start_btn"):
                 self.party_start_btn.config(
-                    text="■  STOP PARTY BROADCAST", bg=ERROR_BG, fg=ERROR_COLOR,
-                    activebackground="#B3261E", activeforeground=ERROR_COLOR
+                    text="Stop Party Broadcast", bg=ERROR_BG, fg=ERROR_COLOR,
+                    activebackground="#5A2229", activeforeground="#FFFFFF"
                 )
         else:
             self._normal_streaming = True
             self.start_btn.config(
-                text="■  STOP SERVING AUDIO", bg=ERROR_BG, fg=ERROR_COLOR,
-                activebackground="#B3261E", activeforeground=ERROR_COLOR
+                text="Stop Serving Audio", bg=ERROR_BG, fg=ERROR_COLOR,
+                activebackground="#5A2229", activeforeground="#FFFFFF"
             )
 
         self._on_eq_changed()
@@ -3333,9 +3463,9 @@ class AirSpeakerApp:
                 self._control_listener.set_party_mode(False)
             if hasattr(self, "party_start_btn"):
                 self.party_start_btn.config(
-                    text="👑  START PARTY BROADCAST (HOST)",
+                    text="Start Party Broadcast",
                     bg=ACCENT_BG, fg=ACCENT,
-                    activebackground="#145C3E", activeforeground=ACCENT
+                    activebackground="#194E38", activeforeground=ACCENT_FG
                 )
             if self._normal_streaming and self._udp_sender:
                 self._udp_sender.clear_party_targets()
@@ -3343,8 +3473,8 @@ class AirSpeakerApp:
         else:
             self._normal_streaming = False
             self.start_btn.config(
-                text=f"▶  START SERVING AUDIO ({_HOST_LABEL.upper()} → PHONE :5004)", bg=ACCENT_BG, fg=ACCENT,
-                activebackground="#145C3E", activeforeground=ACCENT
+                text=f"Start Serving Audio ({_HOST_LABEL} → Receiver)", bg=ACCENT_BG, fg=ACCENT,
+                activebackground="#194E38", activeforeground=ACCENT_FG
             )
             if self._party_streaming and self._udp_sender:
                 self._udp_sender.clear_primary_target()
@@ -3415,7 +3545,7 @@ class AirSpeakerApp:
             self._stop_audio_receiver()
             self._start_audio_receiver()
         elif hasattr(self, "play_rx_btn"):
-            self.play_rx_btn.config(text=f"▶  START AUDIO RECEIVER (PORT {port})")
+            self.play_rx_btn.config(text=f"Start Audio Receiver (Port {port})")
 
     def _copy_pc_ip_port(self) -> None:
         ip = self.pc_self_ip_var.get().strip()
@@ -3635,7 +3765,7 @@ class AirSpeakerApp:
             icon = "💻" if info.get("platform") == "pc" else "📱"
             dname = info.get("name") or info.get("hostname") or "Server"
             state_tag = "STREAMING" if info.get("serving") else "READY"
-            locked_tag = "  [✓ CONNECTED]" if ip == self._play_selected_server_ip else ""
+            locked_tag = "  • Connected" if ip == self._play_selected_server_ip else ""
             self.play_servers_listbox.insert(
                 tk.END,
                 f" {icon} {dname:<18} • {ip} [{state_tag}]{locked_tag}"
@@ -3700,9 +3830,9 @@ class AirSpeakerApp:
         self._play_active = True
         if hasattr(self, "play_rx_btn"):
             self.play_rx_btn.config(
-                text=f"■  STOP AUDIO RECEIVER (PORT {port})",
+                text=f"Stop Audio Receiver (Port {port})",
                 bg=ERROR_BG, fg=ERROR_COLOR,
-                activebackground="#B3261E", activeforeground=ERROR_COLOR
+                activebackground="#5A2229", activeforeground="#FFFFFF"
             )
         if hasattr(self, "play_rx_pps_var"):
             self.play_rx_pps_var.set("Listening...")
@@ -3722,9 +3852,9 @@ class AirSpeakerApp:
             )
         if hasattr(self, "play_rx_btn"):
             self.play_rx_btn.config(
-                text=f"▶  START AUDIO RECEIVER (PORT {port})",
+                text=f"Start Audio Receiver (Port {port})",
                 bg=ACCENT_BG, fg=ACCENT,
-                activebackground="#145C3E", activeforeground=ACCENT
+                activebackground="#194E38", activeforeground=ACCENT_FG
             )
         if hasattr(self, "play_buf_level_var"):
             self.play_buf_level_var.set("-- ms")
@@ -3741,19 +3871,19 @@ class AirSpeakerApp:
     def _update_combined_status(self) -> None:
         cur_serve_ip = self.ip_var.get().strip()
         if self._streaming and cur_serve_ip:
-            spk = f"SERVE: STREAMING → {cur_serve_ip}"
+            spk = f"Serve Live → {cur_serve_ip}"
         elif self._streaming:
-            spk = f"SERVE: READY (Waiting for a player to select this {_HOST_LABEL})"
+            spk = "Serve Ready"
         else:
-            spk = "SERVE: IDLE"
+            spk = "Serve Idle"
         rx_on = bool(self._play_active and self._phone_receiver and self._phone_receiver.is_running)
         if rx_on and self._rx_pps > 0:
-            rx = f"PLAY RX: LIVE ({self._rx_pps} pps)"
+            rx = f"Play Live ({self._rx_pps} pps)"
         elif rx_on:
-            rx = f"PLAY RX: LISTENING (:{self._get_pc_listen_port()})"
+            rx = f"Play Listening (:{self._get_pc_listen_port()})"
         else:
-            rx = "PLAY RX: STOPPED"
-        self._status_set(f"{spk} | {rx}", ACCENT if (self._streaming or (rx_on and self._rx_pps > 0)) else FG)
+            rx = "Play Stopped"
+        self._status_set(f"{spk}  •  {rx}", ACCENT if (self._streaming or (rx_on and self._rx_pps > 0)) else FG_MUTED)
 
     # ------------------------------------------------------------------
     # Background Event Callbacks & UI Queue
@@ -3780,49 +3910,68 @@ class AirSpeakerApp:
         self._phone_stats = stats
         self._ui_queue.put(("stats", stats))
 
-    def _draw_delay_graph(self, current_buf: float, target_buf: float, est_total: int, losses: int) -> None:
-        self._delay_history.append(current_buf)
+    def _active_delay_canvas(self) -> Optional[tk.Canvas]:
+        try:
+            if hasattr(self, "notebook"):
+                cur = str(self.notebook.select())
+                if cur == str(getattr(self, "tab_play", "")):
+                    return getattr(self, "_delay_canvas", None)
+                if cur == str(getattr(self, "tab_serve", "")):
+                    return getattr(self, "_serve_delay_canvas", None)
+                if cur == str(getattr(self, "tab_party", "")):
+                    state = getattr(self, "_party_view_state", "CHOOSER")
+                    if state == "HOST":
+                        return getattr(self, "_party_host_delay_canvas", None)
+                    if state == "JOIN":
+                        return getattr(self, "_party_join_delay_canvas", None)
+                return None
+        except Exception:
+            pass
+        return getattr(self, "_serve_delay_canvas", None)
+
+    def _draw_delay_graph(self, current_buf: float, target_buf: float, est_total: int, losses: int, append_history: bool = True) -> None:
+        if append_history:
+            self._delay_history.append(current_buf)
 
         self.delay_header_var.set(
-            f"Delay: {current_buf:.1f} ms (Est. Total: ~{est_total} ms) | Target: {target_buf:.0f} ms | Loss: {losses}"
+            f"Delay: {current_buf:.1f} ms (Est. Total: ~{est_total} ms)  •  Target: {target_buf:.0f} ms  •  Loss: {losses}"
         )
+
+        # Skip heavy canvas redraws when tab/subview is hidden
+        c = self._active_delay_canvas()
+        if c is None:
+            return
 
         max_ms = max(160.0, target_buf + 40.0)
         n_pts = len(self._delay_history)
         line_color = WARN if (current_buf > target_buf + 20.0) else ACCENT
 
-        for attr in ("_delay_canvas", "_serve_delay_canvas", "_party_host_delay_canvas", "_party_join_delay_canvas"):
-            c = getattr(self, attr, None)
-            if c is None:
-                continue
-            w = c.winfo_width()
-            if w <= 10:
-                w = 360
-            h = c.winfo_height()
-            if h <= 10:
-                h = 60
+        w = c.winfo_width()
+        if w <= 10:
+            w = 360
+        h = c.winfo_height()
+        if h <= 10:
+            h = 56
 
-            c.delete("all")
-            c.create_rectangle(0, 0, w, h, fill=PANEL_BG, outline="")
+        c.delete("all")
+        c.create_rectangle(0, 0, w, h, fill=PANEL_BG, outline="")
 
-            for ms in [50.0, 100.0, 150.0]:
-                y = max(1.0, min(float(h - 1), h - (ms / max_ms) * h))
-                c.create_line(0, y, w, y, fill="#262D39", width=1)
+        for ms in [50.0, 100.0, 150.0]:
+            y = max(1.0, min(float(h - 1), h - (ms / max_ms) * h))
+            c.create_line(0, y, w, y, fill=BORDER_COL, width=1)
 
-            c.create_text(8, 10, text=f"LIVE DELAY GRAPH (0 - {int(max_ms)} ms)", fill="#555555", anchor="w", font=FONT_MONO_SM)
+        target_y = max(2.0, min(float(h - 2), h - (min(target_buf, max_ms) / max_ms) * h))
+        c.create_line(0, target_y, w, target_y, fill=FG_MUTED, width=1, dash=(4, 4))
 
-            target_y = max(2.0, min(float(h - 2), h - (min(target_buf, max_ms) / max_ms) * h))
-            c.create_line(0, target_y, w, target_y, fill=FG_MUTED, width=1, dash=(4, 4))
+        points = []
+        step_x = float(w) / max(1, n_pts - 1)
+        for idx, val in enumerate(self._delay_history):
+            x = idx * step_x
+            y = max(2.0, min(float(h - 2), h - (min(val, max_ms) / max_ms) * h))
+            points.extend([x, y])
 
-            points = []
-            step_x = float(w) / max(1, n_pts - 1)
-            for idx, val in enumerate(self._delay_history):
-                x = idx * step_x
-                y = max(2.0, min(float(h - 2), h - (min(val, max_ms) / max_ms) * h))
-                points.extend([x, y])
-
-            if len(points) >= 4:
-                c.create_line(*points, fill=line_color, width=2)
+        if len(points) >= 4:
+            c.create_line(*points, fill=line_color, width=2)
 
     def _apply_os_volume_state(self, os_state: Optional[Tuple[float, bool]]) -> None:
         if os_state is None:
@@ -4044,6 +4193,10 @@ class AirSpeakerApp:
                         else:
                             ok, msg = data
                             silent = False
+                        self._virt_provisioning_inflight = False
+                        pending_serve = getattr(self, "_pending_serve_start_as_party", None)
+                        if isinstance(pending_serve, bool):
+                            self._pending_serve_start_as_party = None
                         self._check_virtual_device_status()
                         self._refresh_audio_devices()
                         self._refresh_pc_outputs()
@@ -4051,9 +4204,21 @@ class AirSpeakerApp:
                             if not silent:
                                 messagebox.showinfo("Virtual Audio Setup", msg)
                             self._status_set("VIRTUAL AUDIO READY", ACCENT)
+                            if isinstance(pending_serve, bool):
+                                self.root.after(50, lambda p=pending_serve: self._start_streaming(as_party=p))
                         else:
                             if not silent:
                                 messagebox.showerror("Virtual Audio Error", msg)
+                            if isinstance(pending_serve, bool):
+                                if pending_serve and hasattr(self, "party_start_btn"):
+                                    self.party_start_btn.config(
+                                        text="Start Party Broadcast", bg=ACCENT_BG, fg=ACCENT
+                                    )
+                                elif hasattr(self, "start_btn"):
+                                    self.start_btn.config(
+                                        text=f"Start Serving Audio ({_HOST_LABEL} → Receiver)",
+                                        bg=ACCENT_BG, fg=ACCENT
+                                    )
                             self._status_set("VIRTUAL AUDIO FAILED", ERROR_COLOR)
                     elif kind == "os_vol":
                         self._apply_os_volume_state(data)
@@ -4495,6 +4660,8 @@ class AirSpeakerApp:
     def _status_set(self, text: str, color: str = FG) -> None:
         self.status_var.set(text)
         self.status_label.config(fg=color)
+        if hasattr(self, "status_dot_label"):
+            self.status_dot_label.config(fg=color)
 
     # ------------------------------------------------------------------
     # Virtual Device & Driver Actions
@@ -4528,14 +4695,6 @@ class AirSpeakerApp:
             self._status_set("Restored PC physical speakers", ACCENT)
         else:
             messagebox.showwarning("Virtual Speaker", "Could not restore physical speakers automatically.")
-
-    def _rename_device(self) -> None:
-        ok, msg = set_virtual_device_friendly_name(AIRSPEAKER_VIRTUAL_SPEAKER_NAME)
-        if ok:
-            messagebox.showinfo("Virtual Device", msg)
-            self._check_virtual_device_status()
-        else:
-            messagebox.showerror("Error", msg)
 
     def _show_firewall_dialog(self) -> None:
         from firewall import apply_firewall_rules
@@ -4651,63 +4810,46 @@ class AirSpeakerApp:
 
     def _show_help_dialog(self) -> None:
         dlg = tk.Toplevel(self.root)
-        dlg.title("AirSpeaker — User Guide & Help")
+        dlg.title("AirSpeaker — Guide")
         dlg.configure(bg=BG)
-        dlg.geometry("680x580")
+        dlg.geometry("620x480")
         dlg.resizable(True, True)
 
         header = tk.Frame(dlg, bg=BG)
-        header.pack(fill="x", padx=12, pady=(10, 6))
+        header.pack(fill="x", padx=14, pady=(12, 8))
         tk.Label(
-            header, text="◀ AirSpeaker Guide ▶",
-            bg=BG, fg=ACCENT, font=FONT_MONO_LG
+            header, text="AirSpeaker Guide",
+            bg=BG, fg=FG, font=FONT_UI_TITLE
         ).pack(side="left")
-        ttk.Button(header, text="✕ Close", command=dlg.destroy).pack(side="right")
+        StudioButton(header, text="Close", bg=INPUT_BG, fg=FG, font=FONT_MONO_SM, padx=10, pady=3, command=dlg.destroy).pack(side="right")
 
-        text_frame = tk.Frame(dlg, bg=BG)
-        text_frame.pack(fill="both", expand=True, padx=12, pady=6)
+        text_frame = tk.Frame(dlg, bg=CARD_BG, highlightbackground=BORDER_COL, highlightthickness=1)
+        text_frame.pack(fill="both", expand=True, padx=14, pady=(0, 14))
 
         scrollbar = ttk.Scrollbar(text_frame, orient="vertical")
         scrollbar.pack(side="right", fill="y")
 
         guide_text = tk.Text(
-            text_frame, bg=PANEL_BG, fg=FG, insertbackground=FG,
-            font=FONT_MONO_SM, wrap="word", yscrollcommand=scrollbar.set,
-            padx=10, pady=10, bd=1, relief="solid"
+            text_frame, bg=CARD_BG, fg=FG, insertbackground=FG,
+            font=FONT_MONO, wrap="word", yscrollcommand=scrollbar.set,
+            padx=14, pady=12, bd=0, highlightthickness=0
         )
         guide_text.pack(fill="both", expand=True)
         scrollbar.config(command=guide_text.yview)
 
-        help_content = """============================================================
-AIRSPEAKER — USER GUIDE (CROSS-PLATFORM STUDIO)
-============================================================
-
-PLATFORMS SUPPORTED:
-• Windows 11 / 10 (WASAPI Loopback, VB-CABLE Virtual Sink)
-• Linux: Ubuntu, Mint, Arch, Debian (PipeWire / PulseAudio native)
-• macOS: Sonoma, Ventura, Monterey (CoreAudio / BlackHole loopback)
-• Android: 7.0 through 15+ (API 24+) (Oboe C++ AAudio ultra-low latency & internal capture)
-• iOS: 16.0 through 18+ (AVAudioEngine 48 kHz stereo player & ReplayKit capture)
-
-TABS:
-------------------------------------------------------------
-1. [ PLAY ]:
-   Listen to real-time audio streamed from your phone or another PC/Mac
-   over UDP port 5004 with 20/40/80ms buffer presets and live delay graph.
-
-2. [ SERVE ] (Default on PC startup):
-   Stream loopback PC audio directly to your phone or another computer
-   over UDP port 5004 in Lossless PCM16 (or Opus) with low latency.
-
-3. [ PARTY ]:
-   Multi-device broadcast host and joiner mode with QR code sync
-   and Daisy-Chain hotspot extension.
-
-4. [ SETTINGS ]:
-   Updates & Version, Audio & Virtual Speaker routing, Master 5-Band EQ,
-   system tray/volume sync, and network/firewall controls.
-============================================================
-"""
+        help_content = (
+            "AirSpeaker — Low-Latency Wireless Audio (UDP 5004 / 5005)\n\n"
+            "Platforms Supported:\n"
+            "• Windows 10 / 11 (WASAPI Loopback + Virtual Speaker auto-routing)\n"
+            "• Linux (PipeWire / PulseAudio native AirSpeaker_Sink)\n"
+            "• macOS (CoreAudio + BlackHole 2ch loopback)\n"
+            "• Android & iOS (Ultra-low-latency audio player, internal serve, Party sync)\n\n"
+            "Tabs:\n"
+            "1. Play: Receive audio streamed from a phone or another PC/Mac over UDP 5004.\n"
+            "2. Serve: Stream system audio to your phone or peer; virtual routing automatically mutes physical speakers and restores them on stop.\n"
+            "3. Party: Host a multi-device broadcast with a scannable QR code, or Join a nearby host and optionally extend it over your hotspot.\n"
+            "4. Settings: App updates, virtual speaker routing, Universal 5-Band EQ, tray/volume sync, and the collapsible Advanced drawer for adapters, ports, and firewall.\n"
+        )
         guide_text.insert("1.0", help_content)
         guide_text.config(state="disabled")
 
@@ -4839,7 +4981,11 @@ TABS:
         self.update_now_btn.config(state="normal")
         if not self.update_now_btn.winfo_ismapped():
             self.update_now_btn.pack(side="left", padx=4, pady=2)
-        self.update_bar_frame.pack(fill="x", padx=8, pady=(0, 4), before=self.notebook)
+        anchor_widget = getattr(self, "tab_bar_frame", None) or getattr(self, "notebook", None)
+        if anchor_widget is not None:
+            self.update_bar_frame.pack(fill="x", padx=14, pady=(0, 8), before=anchor_widget)
+        else:
+            self.update_bar_frame.pack(fill="x", padx=14, pady=(0, 8))
 
         if hasattr(self, "update_done_actions_frame"):
             self.update_done_actions_frame.pack_forget()

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -29,7 +30,6 @@ _IS_LINUX = sys.platform.startswith("linux")
 _IS_MAC = (sys.platform == "darwin")
 
 AIRSPEAKER_VIRTUAL_SPEAKER_NAME = "AirSpeaker Virtual Speaker"
-AIRSPEAKER_VIRTUAL_MIC_NAME = "AirSpeaker Virtual Mic"
 AIRSPEAKER_LINUX_SINK_NAME = "AirSpeaker_Sink"
 
 VBCABLE_PAGE_URL = "https://vb-audio.com/Cable/"
@@ -49,7 +49,6 @@ _VIRTUAL_KEYWORDS = [
     "cable output",
     "vb-audio",
     "virtual cable",
-    "phonespeaker",
     "voicemeeter",
     "blackhole",
     "soundflower",
@@ -137,7 +136,7 @@ def setup_macos_virtual_audio() -> Tuple[bool, str]:
     pkg_url = "https://existential.audio/downloads/BlackHole2ch-0.6.0.pkg"
     pkg_path = Path("/tmp/BlackHole2ch.pkg")
     try:
-        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.4.0"})
+        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.5.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             pkg_path.write_bytes(resp.read())
         subprocess.Popen(["open", str(pkg_path)])
@@ -213,7 +212,7 @@ def detect_virtual_devices() -> List[Dict[str, Any]]:
             for s in list_linux_sinks():
                 name = s.get("name", "")
                 sid = s.get("id", name)
-                is_virt = any(k in name.lower() for k in ("airspeaker", "phonespeaker", "null", "virtual", "cable"))
+                is_virt = any(k in name.lower() for k in ("airspeaker", "null", "virtual", "cable"))
                 is_as = (sid == AIRSPEAKER_LINUX_SINK_NAME) or is_airspeaker_virtual_name(name)
                 results.append({
                     "index": f"pulse:{sid}",
@@ -394,105 +393,20 @@ def open_classic_sound_control_panel() -> bool:
         return False
 
 
-def set_virtual_device_friendly_name(friendly_name: str = AIRSPEAKER_VIRTUAL_SPEAKER_NAME) -> Tuple[bool, str]:
-    """
-    Fast (<1s) elevated PowerShell script that renames VB-CABLE virtual endpoints
-    in MMDevices & SWD\\MMDEVAPI to 'AirSpeaker Virtual Speaker' and restarts Audiosrv.
-    """
-    if _IS_MAC:
-        return True, "macOS CoreAudio uses device name 'BlackHole 2ch' / 'Multi-Output Device'."
-
-    if _IS_LINUX:
-        return setup_linux_virtual_audio()
-
-    ps_content = f'''$ErrorActionPreference = "SilentlyContinue"
-$targetName = "{friendly_name}"
-$shortName = "AirSpeaker"
-
-# 1. Fast targeted scan of SWD\\MMDEVAPI and ROOT\\MEDIA only (completes in <0.5s)
-$enumRoots = @(
-    "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\SWD\\MMDEVAPI",
-    "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\MEDIA"
-)
-foreach ($er in $enumRoots) {{
-    if (Test-Path $er) {{
-        Get-ChildItem -Path $er -Recurse | ForEach-Object {{
-            $p = $_.PSPath
-            $props = Get-ItemProperty -Path $p
-            if ($props.FriendlyName -match "VB-Audio|CABLE|AirSpeaker|Air Speaker" -or $props.DeviceDesc -match "VB-Audio|CABLE|AirSpeaker|Air Speaker") {{
-                Set-ItemProperty -Path $p -Name "FriendlyName" -Value $targetName -Force
-                Set-ItemProperty -Path $p -Name "DeviceDesc" -Value $targetName -Force
-            }}
-        }}
-    }}
-}}
-
-# 2. Update MMDevices Render & Capture Properties
-$mmPaths = @(
-    "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
-    "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture"
-)
-
-foreach ($base in $mmPaths) {{
-    if (-not (Test-Path $base)) {{ continue }}
-    Get-ChildItem -Path $base | ForEach-Object {{
-        $propPath = Join-Path $_.PSPath "Properties"
-        if (Test-Path $propPath) {{
-            $vals = Get-ItemProperty -Path $propPath
-            $allText = ($vals.PSObject.Properties | ForEach-Object {{ $_.Value }}) -join " "
-            if ($allText -match "CABLE|VB-Audio|AirSpeaker|Air Speaker|PhoneSpeaker") {{
-                $regKeyPath = $propPath -replace "^Microsoft\\.PowerShell\\.Core\\\\Registry::HKEY_LOCAL_MACHINE\\\\", ""
-                $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regKeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::TakeOwnership)
-                if ($key) {{
-                    $acl = $key.GetAccessControl()
-                    $adminSid = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-544")
-                    $acl.SetOwner($adminSid)
-                    $key.SetAccessControl($acl)
-                    $key.Close()
-                }}
-                $key2 = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regKeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
-                if ($key2) {{
-                    $acl2 = $key2.GetAccessControl()
-                    $rule = New-Object System.Security.AccessControl.RegistryAccessRule("Administrators", "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")
-                    $acl2.SetAccessRule($rule)
-                    $key2.SetAccessControl($acl2)
-                    $key2.Close()
-                }}
-                Set-ItemProperty -Path $propPath -Name "{{a45c254e-df1c-4efd-8020-67d146a850e0}},2" -Value $targetName -Force
-                Set-ItemProperty -Path $propPath -Name "{{b3f8fa53-0004-438e-9003-51a46e139b6c}},2" -Value $targetName -Force
-                Set-ItemProperty -Path $propPath -Name "{{b3f8fa53-0004-438e-9003-51a46e139b6c}},6" -Value $shortName -Force
-            }}
-        }}
-    }}
-}}
-
-Restart-Service -Name "Audiosrv" -Force
-'''
+def wait_for_virtual_endpoint(timeout_s: float = 8.0, poll_interval_s: float = 0.4) -> bool:
+    """Wait for the OS audio subsystem to enumerate the virtual speaker endpoint."""
+    deadline = time.monotonic() + max(0.2, timeout_s)
+    while time.monotonic() < deadline:
+        try:
+            if has_airspeaker_virtual_speaker() and VirtualOutputRouter.find_virtual_endpoint_id() is not None:
+                return True
+        except Exception:
+            pass
+        time.sleep(poll_interval_s)
     try:
-        import base64
-        app_dir = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "AirSpeaker"
-        app_dir.mkdir(parents=True, exist_ok=True)
-        script_path = app_dir / "airspeaker_rename_device.ps1"
-        script_path.write_text(ps_content, encoding="utf-8")
-        safe_script = str(script_path).replace("'", "''")
-        inner_cmd = f"& '{safe_script}'"
-        inner_b64 = base64.b64encode(inner_cmd.encode("utf-16le")).decode("ascii")
-        outer_cmd = f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner_b64}'"
-        outer_b64 = base64.b64encode(outer_cmd.encode("utf-16le")).decode("ascii")
-        cmd = [
-            "powershell.exe",
-            "-NoProfile",
-            "-WindowStyle", "Hidden",
-            "-EncodedCommand",
-            outer_b64,
-        ]
-        ret = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
-        if ret.returncode == 0:
-            return True, f"Renamed virtual audio device to '{friendly_name}' and restarted Windows Audio service!"
-        return False, "Administrator prompt was cancelled or failed."
-    except Exception as exc:
-        logger.error("Error renaming virtual device: %s", exc)
-        return False, f"Failed to rename virtual device: {exc}"
+        return bool(has_airspeaker_virtual_speaker() and VirtualOutputRouter.find_virtual_endpoint_id() is not None)
+    except Exception:
+        return False
 
 
 def _virtual_driver_dir() -> Path:
@@ -546,7 +460,7 @@ def _discover_vbcable_download_urls() -> List[str]:
         req = urllib.request.Request(
             VBCABLE_PAGE_URL,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.4.0",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.5.0",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
         )
@@ -580,7 +494,7 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.4.0",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.5.0",
                     "Referer": VBCABLE_PAGE_URL,
                 },
             )
@@ -635,10 +549,14 @@ def create_airspeaker_virtual_device(target_dir: Optional[Path] = None, force: b
 
     if _IS_MAC:
         ok, msg = setup_macos_virtual_audio()
+        if ok:
+            wait_for_virtual_endpoint(timeout_s=5.0)
         return ok, msg, False
 
     if _IS_LINUX:
         ok, msg = setup_linux_virtual_audio()
+        if ok:
+            wait_for_virtual_endpoint(timeout_s=4.0)
         return ok, msg, False
 
     if target_dir is None:
@@ -653,7 +571,7 @@ def create_airspeaker_virtual_device(target_dir: Optional[Path] = None, force: b
 $exe = "{installer_exe}"
 $workDir = "{target_dir}"
 $speakerName = "{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}"
-$micName = "{AIRSPEAKER_VIRTUAL_MIC_NAME}"
+$capName = "AirSpeaker Virtual Capture"
 $shortName = "AirSpeaker"
 
 # 1. Silent install (-i -h), fallback to GUI if silent install fails
@@ -720,7 +638,7 @@ function Set-EndpointBranding($basePath, $targetName, $short) {{
 }}
 
 Set-EndpointBranding $mmRender $speakerName $shortName
-Set-EndpointBranding $mmCapture $micName $shortName
+Set-EndpointBranding $mmCapture $capName $shortName
 
 foreach ($er in @("HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\SWD\\MMDEVAPI", "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\MEDIA")) {{
     if (Test-Path $er) {{
@@ -729,7 +647,7 @@ foreach ($er in @("HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\SWD\\MMDEVAPI", "HKLM
             $props = Get-ItemProperty -Path $p
             if ($props.FriendlyName -match "VB-Audio|CABLE|AirSpeaker" -or $props.DeviceDesc -match "VB-Audio|CABLE|AirSpeaker") {{
                 $isCap = ($props.FriendlyName -match "Output|Mic") -or ($props.DeviceDesc -match "Output|Mic")
-                $nameToSet = if ($isCap) {{ $micName }} else {{ $speakerName }}
+                $nameToSet = if ($isCap) {{ $capName }} else {{ $speakerName }}
                 Set-ItemProperty -Path $p -Name "FriendlyName" -Value $nameToSet -Force
                 Set-ItemProperty -Path $p -Name "DeviceDesc" -Value $nameToSet -Force
             }}
@@ -749,9 +667,8 @@ Restart-Service -Name "Audiosrv" -Force
         if ret.returncode != 0:
             return False, "Administrator prompt was cancelled or installation failed.", False
 
-        # Verify endpoint enumeration
-        devices = detect_virtual_devices()
-        if any(d.get("is_airspeaker_virtual") for d in devices):
+        # Wait for WASAPI / Audiosrv endpoint enumeration
+        if wait_for_virtual_endpoint(timeout_s=8.0) or has_airspeaker_virtual_speaker():
             return True, f"'{AIRSPEAKER_VIRTUAL_SPEAKER_NAME}' is installed and ready!", False
 
         return (
@@ -834,12 +751,6 @@ Restart-Service -Name "Audiosrv" -Force
         return False, "Administrator prompt was cancelled or uninstall failed."
     except Exception as exc:
         return False, f"Failed to uninstall virtual driver: {exc}"
-
-
-def download_and_install_vbcable(target_dir: Optional[Path] = None) -> Tuple[bool, str]:
-    """Compatibility wrapper around create_airspeaker_virtual_device()."""
-    ok, msg, _ = create_airspeaker_virtual_device(target_dir=target_dir)
-    return ok, msg
 
 
 class VirtualOutputRouter:

@@ -2590,8 +2590,8 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     public static func parseHostIpFromUri(_ raw: String) -> (String, Int) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 1. phonespeaker://join?host=... or http://...
-        if trimmed.hasPrefix("airspeaker://") || trimmed.hasPrefix("phonespeaker://") || trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+        // 1. airspeaker://join?host=... or http://...
+        if trimmed.hasPrefix("airspeaker://") || trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
             if let components = URLComponents(string: trimmed) {
                 let hostParam = components.queryItems?.first(where: { $0.name == "host" })?.value
                 let portParam = components.queryItems?.first(where: { $0.name == "port" })?.value
@@ -2603,10 +2603,9 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             }
         }
 
-        // 2. PHONESPEAKER_PARTY:<ip>[:port]
-        if trimmed.hasPrefix("AIRSPEAKER_PARTY:") || trimmed.hasPrefix("PHONESPEAKER_PARTY:") {
-            let prefixLen = trimmed.hasPrefix("AIRSPEAKER_PARTY:") ? "AIRSPEAKER_PARTY:".count : "PHONESPEAKER_PARTY:".count
-            let after = String(trimmed.dropFirst(prefixLen))
+        // 2. AIRSPEAKER_PARTY:<ip>[:port]
+        if trimmed.hasPrefix("AIRSPEAKER_PARTY:") {
+            let after = String(trimmed.dropFirst("AIRSPEAKER_PARTY:".count))
             let parts = after.split(separator: ":")
             let host = String(parts[0])
             let port = parts.count > 1 ? (Int(parts[1]) ?? 5004) : 5004
@@ -2979,7 +2978,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.4.0"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

@@ -1,37 +1,37 @@
 <resources>
-    <!-- Material 3 Dark Tonal Surfaces -->
-    <color name="m3_bg">#101318</color>
-    <color name="m3_surface_low">#171B22</color>
-    <color name="m3_surface_container">#1D222B</color>
-    <color name="m3_surface_high">#262D39</color>
-    <color name="m3_surface_highest">#313948</color>
+    <!-- Unified Dark Studio Palette -->
+    <color name="m3_bg">#0F131A</color>
+    <color name="m3_surface_low">#141922</color>
+    <color name="m3_surface_container">#171C26</color>
+    <color name="m3_surface_high">#1E2533</color>
+    <color name="m3_surface_highest">#262F3F</color>
 
-    <!-- Material 3 Primary / Secondary / Tertiary -->
-    <color name="m3_primary">#A8C7FA</color>
-    <color name="m3_primary_halo">#33A8C7FA</color>
-    <color name="m3_on_primary">#062E6F</color>
-    <color name="m3_primary_container">#0842A0</color>
-    <color name="m3_on_primary_container">#D3E3FD</color>
+    <!-- Primary / Accent / Status -->
+    <color name="m3_primary">#5B9CF6</color>
+    <color name="m3_primary_halo">#335B9CF6</color>
+    <color name="m3_on_primary">#0B111A</color>
+    <color name="m3_primary_container">#1B3358</color>
+    <color name="m3_on_primary_container">#DCEAFF</color>
 
-    <color name="m3_secondary">#BEC6DC</color>
-    <color name="m3_secondary_container">#2B3445</color>
-    <color name="m3_on_secondary_container">#DAE2F9</color>
+    <color name="m3_secondary">#8E9BB0</color>
+    <color name="m3_secondary_container">#1E2533</color>
+    <color name="m3_on_secondary_container">#EEF2F8</color>
 
-    <color name="m3_tertiary">#7BDCA8</color>
-    <color name="m3_on_tertiary">#003822</color>
-    <color name="m3_tertiary_container">#0D462F</color>
-    <color name="m3_on_tertiary_container">#A6F4C5</color>
+    <color name="m3_tertiary">#3DD68C</color>
+    <color name="m3_on_tertiary">#072315</color>
+    <color name="m3_tertiary_container">#123828</color>
+    <color name="m3_on_tertiary_container">#9CF0C4</color>
 
-    <!-- Material 3 Error & Warning -->
-    <color name="m3_error">#FFB4AB</color>
-    <color name="m3_on_error">#690005</color>
-    <color name="m3_error_container">#93000A</color>
-    <color name="m3_on_error_container">#FFDAD6</color>
-    <color name="m3_warning">#FFB74D</color>
+    <!-- Error & Warning -->
+    <color name="m3_error">#F26D6D</color>
+    <color name="m3_on_error">#3E1B20</color>
+    <color name="m3_error_container">#3E1B20</color>
+    <color name="m3_on_error_container">#F26D6D</color>
+    <color name="m3_warning">#F5B849</color>
 
-    <!-- Material 3 Text & Outlines -->
-    <color name="m3_on_surface">#E3E6EE</color>
-    <color name="m3_on_surface_variant">#9BA3B4</color>
-    <color name="m3_outline">#444C5C</color>
-    <color name="m3_outline_variant">#2C3340</color>
+    <!-- Text & 1px Studio Borders -->
+    <color name="m3_on_surface">#EEF2F8</color>
+    <color name="m3_on_surface_variant">#8E9BB0</color>
+    <color name="m3_outline">#262F3F</color>
+    <color name="m3_outline_variant">#262F3F</color>
 </resources>

@@ -52,7 +52,7 @@ def resolve_app_version() -> str:
             return tag[1:]
     except Exception:
         pass
-    return "1.4.0"
+    return "1.5.0"
 
 
 def write_build_info() -> str:
@@ -197,6 +197,7 @@ def main() -> None:
     iscc_candidates = [
         shutil.which("iscc"),
         shutil.which("ISCC"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
         Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
         Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
     ]

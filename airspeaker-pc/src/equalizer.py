@@ -478,8 +478,17 @@ def open_equalizer_dialog(
 ) -> None:
     dlg = tk.Toplevel(parent)
     dlg.title(f"Studio 5-Band Equalizer — {title_label}")
-    dlg.configure(bg="#101318")
+    dlg.configure(bg="#0F131A")
     dlg.resizable(False, False)
+
+    BG_DARK = "#0F131A"
+    CARD_BG = "#171C26"
+    BORDER = "#262F3F"
+    INPUT_BG = "#1E2533"
+    PRIMARY = "#5B9CF6"
+    ACCENT = "#3DD68C"
+    FG_MAIN = "#EEF2F8"
+    FG_MUTED = "#8E9BB0"
 
     cfg = eq_manager.get_context(context_key)
     enabled_var = tk.BooleanVar(value=bool(cfg.get("enabled", False)))
@@ -505,15 +514,15 @@ def open_equalizer_dialog(
         if on_updated:
             on_updated()
 
-    top = tk.Frame(dlg, bg="#1B2029", padx=14, pady=10)
-    top.pack(fill="x")
-    tk.Label(top, text=f"🎛️ {title_label}", bg="#1B2029", fg="#7BDCA8", font=font_bold).pack(side="left")
+    top = tk.Frame(dlg, bg=CARD_BG, padx=16, pady=12, highlightbackground=BORDER, highlightthickness=1)
+    top.pack(fill="x", padx=12, pady=(12, 8))
+    tk.Label(top, text=f"{title_label}", bg=CARD_BG, fg=FG_MAIN, font=font_bold).pack(side="left")
 
-    chk_text = "Enable Equalizer (Active)" if context_key != "universal" else "Enable Universal Device Equalizer"
+    chk_text = "Active" if context_key != "universal" else "Universal EQ Active"
     tk.Checkbutton(
         top, text=chk_text, variable=enabled_var,
-        bg="#101318", fg="#E3E6EE", selectcolor="#262D39",
-        activebackground="#101318", activeforeground="#A8C7FA",
+        bg=CARD_BG, fg=ACCENT, selectcolor=INPUT_BG,
+        activebackground=CARD_BG, activeforeground=ACCENT,
         font=font_bold, command=_push_changes
     ).pack(side="right")
 
@@ -523,25 +532,29 @@ def open_equalizer_dialog(
                 enabled_var.set(True)
             _push_changes()
 
-        u_frame = tk.LabelFrame(dlg, text=" Universal Equalizer Target Routing ", bg="#101318", fg="#A8C7FA", font=font_bold, padx=8, pady=6)
-        u_frame.pack(fill="x", padx=12, pady=(0, 6))
+        u_frame = tk.Frame(dlg, bg=CARD_BG, padx=12, pady=10, highlightbackground=BORDER, highlightthickness=1)
+        u_frame.pack(fill="x", padx=12, pady=(0, 8))
+        tk.Label(u_frame, text="TARGET ROUTING", bg=CARD_BG, fg=PRIMARY, font=font_bold).pack(anchor="w", pady=(0, 4))
         tk.Checkbutton(
-            u_frame, text="Apply to Hosting & Serving (SERVE + PARTY HOST Outbound TX)",
-            variable=apply_tx_var, bg="#101318", fg="#E3E6EE", selectcolor="#262D39",
-            font=font_mono, command=_on_univ_route_toggled
+            u_frame, text="Apply to Outbound TX (Serve & Party Host)",
+            variable=apply_tx_var, bg=CARD_BG, fg=FG_MAIN, selectcolor=INPUT_BG,
+            activebackground=CARD_BG, activeforeground=FG_MAIN,
+            font=font_bold, command=_on_univ_route_toggled
         ).pack(anchor="w")
         tk.Checkbutton(
-            u_frame, text="Apply to Playing & Joining (PLAY + PARTY JOIN Inbound RX)",
-            variable=apply_rx_var, bg="#101318", fg="#E3E6EE", selectcolor="#262D39",
-            font=font_mono, command=_on_univ_route_toggled
+            u_frame, text="Apply to Inbound RX (Play & Party Join)",
+            variable=apply_rx_var, bg=CARD_BG, fg=FG_MAIN, selectcolor=INPUT_BG,
+            activebackground=CARD_BG, activeforeground=FG_MAIN,
+            font=font_bold, command=_on_univ_route_toggled
         ).pack(anchor="w")
 
     # Preset Bar
-    p_frame = tk.LabelFrame(dlg, text=" Equalizer Presets (Built-in & Custom Saved) ", bg="#101318", fg="#E3E6EE", font=font_bold, padx=8, pady=6)
-    p_frame.pack(fill="x", padx=12, pady=4)
+    p_frame = tk.Frame(dlg, bg=CARD_BG, padx=12, pady=10, highlightbackground=BORDER, highlightthickness=1)
+    p_frame.pack(fill="x", padx=12, pady=(0, 8))
+    tk.Label(p_frame, text="PRESET", bg=CARD_BG, fg=FG_MUTED, font=font_bold).pack(side="left", padx=(0, 8))
 
-    preset_combo = ttk.Combobox(p_frame, textvariable=preset_var, state="readonly", width=22, font=font_mono)
-    preset_combo.pack(side="left", padx=(0, 6))
+    preset_combo = ttk.Combobox(p_frame, textvariable=preset_var, state="readonly", width=22, font=font_bold)
+    preset_combo.pack(side="left", padx=(0, 8))
 
     def _refresh_preset_list() -> None:
         preset_combo["values"] = list(eq_manager.get_all_presets().keys()) + ["Custom"]
@@ -600,15 +613,16 @@ def open_equalizer_dialog(
             suppress_slider_cb = False
         _push_changes()
 
-    ttk.Button(p_frame, text="💾 Save Preset", command=_save_preset).pack(side="left", padx=2)
-    ttk.Button(p_frame, text="🗑 Delete", command=_delete_preset).pack(side="left", padx=2)
-    ttk.Button(p_frame, text="↺ Reset Flat", command=_reset_flat).pack(side="left", padx=2)
+    ttk.Button(p_frame, text="Save", command=_save_preset).pack(side="left", padx=3)
+    ttk.Button(p_frame, text="Delete", command=_delete_preset).pack(side="left", padx=3)
+    ttk.Button(p_frame, text="Reset", command=_reset_flat).pack(side="left", padx=3)
 
     # 5 Vertical Sliders
-    b_frame = tk.LabelFrame(dlg, text=" 5-Band Frequency Gains (-12 dB to +12 dB) ", bg="#101318", fg="#E3E6EE", font=font_bold, padx=10, pady=8)
-    b_frame.pack(fill="x", padx=12, pady=6)
+    b_frame = tk.Frame(dlg, bg=CARD_BG, padx=12, pady=12, highlightbackground=BORDER, highlightthickness=1)
+    b_frame.pack(fill="x", padx=12, pady=(0, 8))
+    tk.Label(b_frame, text="5-BAND EQUALIZER (-12 dB to +12 dB)", bg=CARD_BG, fg=FG_MUTED, font=font_bold).pack(anchor="w", pady=(0, 8))
 
-    sliders_row = tk.Frame(b_frame, bg="#101318")
+    sliders_row = tk.Frame(b_frame, bg=CARD_BG)
     sliders_row.pack(fill="x")
 
     def _make_slider_cb(idx: int):
@@ -621,20 +635,20 @@ def open_equalizer_dialog(
         return _cb
 
     for i, lbl_txt in enumerate(BAND_LABELS):
-        col = tk.Frame(sliders_row, bg="#101318", padx=10)
+        col = tk.Frame(sliders_row, bg=CARD_BG, padx=10)
         col.pack(side="left", expand=True)
-        tk.Label(col, text=lbl_txt, bg="#101318", fg="#A8C7FA", font=font_bold).pack(pady=(0, 4))
+        tk.Label(col, text=lbl_txt, bg=CARD_BG, fg=PRIMARY, font=font_bold).pack(pady=(0, 6))
         sc = tk.Scale(
             col, from_=12.0, to=-12.0, resolution=0.5, orient="vertical",
             variable=band_vars[i], showvalue=False,
-            bg="#101318", fg="#7BDCA8", troughcolor="#262D39",
-            highlightthickness=0, bd=0, length=130,
+            bg=CARD_BG, fg=ACCENT, troughcolor=INPUT_BG,
+            highlightthickness=0, bd=0, length=135, width=12,
             command=_make_slider_cb(i)
         )
         sc.pack()
-        v_lbl = tk.Label(col, text=f"{band_vars[i].get():+.1f} dB", bg="#101318", fg="#7BDCA8", font=font_mono, width=8)
-        v_lbl.pack(pady=(4, 0))
+        v_lbl = tk.Label(col, text=f"{band_vars[i].get():+.1f} dB", bg=CARD_BG, fg=ACCENT, font=font_mono, width=8)
+        v_lbl.pack(pady=(6, 0))
         val_labels.append(v_lbl)
 
-    btn_close = ttk.Button(dlg, text="✔ Done / Close", command=dlg.destroy)
-    btn_close.pack(pady=(4, 10))
+    btn_close = ttk.Button(dlg, text="Done", style="Primary.TButton", command=dlg.destroy)
+    btn_close.pack(pady=(4, 12))

@@ -154,6 +154,8 @@ class MainActivity : AppCompatActivity() {
     private var joinedHostPort: Int = 5004
     private var lastDiscoveredHostsKey: String = ""
     private var lastDiscoveredServersKey: String = ""
+    private var lastPartyJoinerKey: String = ""
+    private var settingsAdvancedExpanded: Boolean = false
     private val cancelUpdateDownloadFlag = java.util.concurrent.atomic.AtomicBoolean(false)
     private var latestUpdateInfo: UpdateChecker.UpdateInfo? = null
     private var downloadedUpdateUri: Uri? = null
@@ -355,53 +357,31 @@ class MainActivity : AppCompatActivity() {
     private fun showHelpDialog() {
         val guideText = """
         ============================================================
-        AIRSPEAKER STUDIO — USER GUIDE & HELP
-        ============================================================
+        AirSpeaker User Guide
 
-        ✓ STUDIO ARCHITECTURE: 4 DEDICATED TABS
-        ------------------------------------------------------------
-        AirSpeaker features a unified monospace layout across
-        Android, iOS, Windows, macOS, and Linux:
+        1. Play (Receive PC Audio)
+        • Tap Start Speaker Player on Phone and Start Serving Audio on PC.
+        • Streams low-latency audio over UDP 5004 (Lossless PCM16 or Opus).
+        • Adjust buffer presets (20 / 40 / 80 ms / Auto / Custom) and 5-band EQ.
 
-        1. [ PLAY ] TAB (PC -> PHONE AUDIO PLAYER)
-        ------------------------------------------------------------
-        * Tap [ ▶ START SPEAKER PLAYER (PORT 5004) ] on Phone and
-          click [ ▶ START SPEAKER STREAM ] on PC.
-        * Plays low-latency wireless audio from your computer.
-        * Default codec: Lossless PCM16 48 kHz stereo (5 ms frames).
-        * Target buffer slider: 10 ms to 200 ms (Prebuffer safety).
-        * Live latency, packet loss, and jitter telemetry graph.
+        2. Serve (Stream Phone Internal Audio)
+        • Tap Capture & Serve Internal Audio to stream app/game audio on Android 10+ to your PC or peers.
 
-        2. [ SERVE ] TAB (PHONE INTERNAL AUDIO -> PC)
-        ------------------------------------------------------------
-        * Tap [ ⏺ CAPTURE & SERVE INTERNAL AUDIO ] to stream system
-          audio (games, media, apps) from Android 10+ directly to PC.
-        * Uses MediaProjection AudioPlaybackCaptureConfiguration.
-        * Output streams on UDP port 5004 to PC or Party joiners.
+        3. Party (Multi-Device Broadcast & Repeater)
+        • Host a Party: Broadcast to multiple phones/PCs with a scannable QR code and 1-tap Kick.
+        • Join a Party: Scan a host QR code or tap Join on an active host, and optionally extend over your hotspot.
 
-        3. [ PARTY ] TAB (MULTI-DEVICE BROADCAST & RELAY)
-        ------------------------------------------------------------
-        * [ HOST PARTY ]: Broadcast internal audio to multiple
-          phones and PCs simultaneously.
-        * [ JOIN PARTY ]: Connect to an active party broadcast.
-        * [ EXTEND VIA HOTSPOT ]: Daisy-chain relay audio to devices
-          on your personal hotspot with clock-drift compensation.
-
-        4. [ SETTINGS ] TAB (REAL-TIME 2-WAY STUDIO SYNC)
-        ------------------------------------------------------------
-        * Synchronizes settings in real-time over UDP port 5005.
-        * Switch between Lossless PCM16 and Opus (10 - 320 kbps).
-        * Studio EQ & Dynamic Limiter: Studio Flat, Vocal Boost,
-          Bass Punch, Gaming Crisp.
+        4. Settings
+        • Real-time 2-way sync over UDP 5005, Master 5-band EQ, App Updates, and Advanced engine/port/network options.
         """.trimIndent()
 
         val tv = android.widget.TextView(this).apply {
             text = guideText
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.m3_on_surface))
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.m3_surface_low))
-            typeface = android.graphics.Typeface.MONOSPACE
-            textSize = 12f
-            setPadding(32, 24, 32, 24)
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+            textSize = 13f
+            setPadding(36, 28, 36, 28)
         }
         val scroll = android.widget.ScrollView(this).apply {
             addView(tv)
@@ -1148,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
     private fun parseHostIpFromUri(raw: String): Pair<String, Int> {
         var s = raw.trim()
         var port = 5004
-        if (s.startsWith("airspeaker://join", ignoreCase = true) || s.startsWith("phonespeaker://join", ignoreCase = true)) {
+        if (s.startsWith("airspeaker://join", ignoreCase = true)) {
             try {
                 val uri = Uri.parse(s)
                 val h = uri.getQueryParameter("host")
@@ -1158,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {}
         }
-        for (prefix in listOf("http://", "https://", "udp://", "airspeaker://", "phonespeaker://")) {
+        for (prefix in listOf("http://", "https://", "udp://", "airspeaker://")) {
             if (s.startsWith(prefix, ignoreCase = true)) {
                 s = s.substring(prefix.length).trim()
             }
@@ -1268,8 +1248,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val tabs = listOf(binding.tabBtnPlayer, binding.tabBtnServer, binding.tabBtnParty, binding.tabBtnSettings)
-        val activeBg = ContextCompat.getColor(this, R.color.m3_primary_container)
-        val activeFg = ContextCompat.getColor(this, R.color.m3_on_primary_container)
+        val activeBg = ContextCompat.getColor(this, R.color.m3_primary)
+        val activeFg = ContextCompat.getColor(this, R.color.m3_on_primary)
         val inactiveFg = ContextCompat.getColor(this, R.color.m3_on_surface_variant)
         for ((i, btn) in tabs.withIndex()) {
             val active = (i == index)
@@ -1458,25 +1438,25 @@ class MainActivity : AppCompatActivity() {
 
         for (h in hosts) {
             val btn = MaterialButton(this).apply {
-                val tag = if (h.isExtended) "[EXTENDED] " else "👑 "
-                text = "$tag${h.name} • ${h.ip}:${h.port}  (Tap to Join)"
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.m3_on_secondary_container))
+                val tag = if (h.isExtended) "Repeater • " else ""
+                text = "Join  •  $tag${h.name} (${h.ip}:${h.port})"
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.m3_on_tertiary_container))
                 strokeWidth = 0
-                cornerRadius = (18 * resources.displayMetrics.density).toInt()
-                backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.m3_secondary_container))
+                cornerRadius = (14 * resources.displayMetrics.density).toInt()
+                backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.m3_tertiary_container))
                 textSize = 12f
                 isAllCaps = false
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                setPadding(16, 12, 16, 12)
+                setPadding(24, 14, 24, 14)
                 val params = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    bottomMargin = 8
+                    bottomMargin = 10
                 }
                 layoutParams = params
                 setOnClickListener {
-                    Toast.makeText(this@MainActivity, "Joining Host: ${h.name} (${h.ip})", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Joining ${h.name} (${h.ip})", Toast.LENGTH_SHORT).show()
                     joinPartyHost(h.ip, h.port, h.name)
                 }
             }
@@ -2181,7 +2161,7 @@ class MainActivity : AppCompatActivity() {
                 binding.tvPartyJoinStatus.text = "PARTY JOINER: Selected host ${h.name} (${h.ip}:${h.port})"
             } else {
                 val hostList = hosts.toList()
-                val items = hostList.map { "${if (it.isExtended) "[EXTENDED] " else ""}${it.name} — ${it.ip}:${it.port}" }.toTypedArray()
+                val items = hostList.map { "${if (it.isExtended) "Repeater • " else ""}${it.name} — ${it.ip}:${it.port}" }.toTypedArray()
                 MaterialAlertDialogBuilder(this)
                     .setTitle("Select Discovered Party Host")
                     .setItems(items) { _, which ->
@@ -2430,6 +2410,15 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnBatteryOpt.setOnClickListener { requestBatteryOptimizationExemption() }
         binding.btnRefreshIps.setOnClickListener { refreshLocalIps() }
+        binding.btnSettingsAdvancedToggle.setOnClickListener {
+            settingsAdvancedExpanded = !settingsAdvancedExpanded
+            binding.layoutSettingsAdvancedContent.visibility = if (settingsAdvancedExpanded) View.VISIBLE else View.GONE
+            binding.btnSettingsAdvancedToggle.text = if (settingsAdvancedExpanded) {
+                "▾  Advanced (Engine, Ports, Network)"
+            } else {
+                "▸  Advanced (Engine, Ports, Network)"
+            }
+        }
 
         val shaStr = if (BuildConfig.BUILD_SHA != "dev") " (${BuildConfig.BUILD_SHA})" else ""
         binding.tvAppVersion.text = "AirSpeaker v${BuildConfig.VERSION_NAME}$shaStr"
@@ -2582,7 +2571,7 @@ class MainActivity : AppCompatActivity() {
         localRev++
         val syncId = ((System.currentTimeMillis() xor (localRev.toLong() shl 12) xor localSessionId.toLong()) and 0x7FFFFFFFL).toInt()
         lastSyncId = syncId
-        binding.tvSyncRev.text = "REV: $localRev"
+        binding.tvSyncRev.text = "Sync Rev: $localRev"
         val isHost = isPartyHostBroadcastActive || (partyModeScreen == "HOST")
         return JSONObject().apply {
             put("type", "CONFIG_SYNC")
@@ -2762,7 +2751,7 @@ class MainActivity : AppCompatActivity() {
         suppressSync = true
         try {
             localRev = maxOf(localRev, incomingRev)
-            binding.tvSyncRev.text = "REV: $localRev"
+            binding.tvSyncRev.text = "Sync Rev: $localRev"
 
             if (!sliderProtected) {
                 if (json.has("custom_buffer_ms")) {
@@ -2983,8 +2972,6 @@ class MainActivity : AppCompatActivity() {
             val safeBuffer = if (stats.bufferMs.isFinite()) stats.bufferMs else 0f
             val target = quantizeTarget(stats.targetMs)
             val (estTotal, _) = computeExpectedDelayMs()
-            binding.latencyGraph.pushSample(safeBuffer, target, estTotal.toFloat())
-
             val servePpsNow = AudioStreamService.internalAudioStreamerInstance?.txPps?.get() ?: 0
             val servePeakNow = AudioStreamService.internalAudioStreamerInstance?.peakLevel?.get() ?: 0f
             val activeServeBuf = if (safeBuffer > 0.1f) {
@@ -2994,9 +2981,17 @@ class MainActivity : AppCompatActivity() {
             } else {
                 0f
             }
-            binding.latencyGraphServe.pushSample(activeServeBuf, target, estTotal.toFloat())
-            binding.latencyGraphPartyHost.pushSample(activeServeBuf, target, estTotal.toFloat())
-            binding.latencyGraphPartyJoin.pushSample(safeBuffer, target, estTotal.toFloat())
+            when (currentTabIndex) {
+                0 -> binding.latencyGraph.pushSample(safeBuffer, target, estTotal.toFloat())
+                1 -> binding.latencyGraphServe.pushSample(activeServeBuf, target, estTotal.toFloat())
+                2 -> {
+                    if (partyModeScreen == "HOST") {
+                        binding.latencyGraphPartyHost.pushSample(activeServeBuf, target, estTotal.toFloat())
+                    } else if (partyModeScreen == "JOIN") {
+                        binding.latencyGraphPartyJoin.pushSample(safeBuffer, target, estTotal.toFloat())
+                    }
+                }
+            }
 
             binding.tvBufferLevel.text = String.format("%.1f ms", safeBuffer)
             val targetText = if (target % 1f == 0f) "${target.toInt()} ms" else String.format(java.util.Locale.US, "%.1f ms", target)
@@ -3047,17 +3042,67 @@ class MainActivity : AppCompatActivity() {
             // Party Tab UI Status & Peers List
             val isExtend = isPartyExtendedActive
 
-            // Update Host peers list
-            val sbPeers = StringBuilder()
-            if (ControlChannel.partyPeerIps.isNotEmpty()) {
-                sbPeers.append("🎉 Connected Joiners ($partyPeers):\n")
-                for ((idx, peerIp) in ControlChannel.partyPeerIps.withIndex()) {
-                    sbPeers.append("   #${idx + 1}  $peerIp:5004  •  CONNECTED\n")
-                }
+            // Update Host joiners list with 1-click Kick controls
+            val sortedPeers = ControlChannel.partyPeerIps.toList().sorted()
+            val peerKey = sortedPeers.joinToString(",")
+            if (sortedPeers.isEmpty()) {
+                binding.tvPartyHostPeersList.visibility = View.VISIBLE
+                binding.tvPartyHostPeersList.text = "Waiting for devices to join..."
             } else {
-                sbPeers.append("Waiting for other devices to join...")
+                binding.tvPartyHostPeersList.visibility = View.VISIBLE
+                binding.tvPartyHostPeersList.text = "Connected Joiners ($partyPeers)"
             }
-            binding.tvPartyHostPeersList.text = sbPeers.toString().trimEnd()
+            if (peerKey != lastPartyJoinerKey || binding.layoutPartyHostPeersContainer.childCount != sortedPeers.size) {
+                lastPartyJoinerKey = peerKey
+                binding.layoutPartyHostPeersContainer.removeAllViews()
+                val density = resources.displayMetrics.density
+                for (peerIp in sortedPeers) {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_m3_input)
+                        val padH = (10 * density).toInt()
+                        val padV = (6 * density).toInt()
+                        setPadding(padH, padV, padH, padV)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (6 * density).toInt() }
+                    }
+                    val lbl = android.widget.TextView(this).apply {
+                        text = "$peerIp:5004"
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.m3_on_surface))
+                        textSize = 12f
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    val kickBtn = MaterialButton(this).apply {
+                        text = "Kick"
+                        isAllCaps = false
+                        textSize = 11f
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.m3_error))
+                        backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.m3_error_container))
+                        cornerRadius = (10 * density).toInt()
+                        strokeWidth = 0
+                        minWidth = 0
+                        minHeight = 0
+                        insetTop = 0
+                        insetBottom = 0
+                        setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+                        setOnClickListener {
+                            ControlChannel.partyPeerIps.remove(peerIp)
+                            ControlChannel.manualPartyPeerIps.remove(peerIp)
+                            ControlChannel.partyPeerLastSeen.remove(peerIp)
+                            AudioNative.safeSetPartyPeers(ControlChannel.partyPeerIps.toTypedArray())
+                            ControlChannel.sendPartyKick(peerIp, "Removed by party host")
+                            updateStatsUI()
+                        }
+                    }
+                    row.addView(lbl)
+                    row.addView(kickBtn)
+                    binding.layoutPartyHostPeersContainer.addView(row)
+                }
+            }
 
             // Update Extended Peers list
             if (isExtend) {

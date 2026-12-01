@@ -25,18 +25,18 @@ class LatencyGraphView @JvmOverloads constructor(
     private var currentBufferMs = 0f
     private var estTotalMs = 55f
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#171B22"); style = Paint.Style.FILL }
-    private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#202632"); style = Paint.Style.FILL }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2C3340"); style = Paint.Style.STROKE; strokeWidth = 2.5f }
-    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#252C38"); style = Paint.Style.STROKE; strokeWidth = 1.5f }
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#141922"); style = Paint.Style.FILL }
+    private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#171C26"); style = Paint.Style.FILL }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#262F3F"); style = Paint.Style.STROKE; strokeWidth = 2.0f }
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#262F3F"); style = Paint.Style.STROKE; strokeWidth = 1.5f }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#9BA3B4")
+        color = Color.parseColor("#8E9BB0")
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
         pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
     }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#7BDCA8")
+        color = Color.parseColor("#3DD68C")
         style = Paint.Style.STROKE
         strokeWidth = 4.5f
         strokeCap = Paint.Cap.ROUND
@@ -46,7 +46,7 @@ class LatencyGraphView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D3E3FD")
+        color = Color.parseColor("#DCEAFF")
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
     }
     private val path = Path()
@@ -66,7 +66,9 @@ class LatencyGraphView @JvmOverloads constructor(
         currentBufferMs = bufferMs
         currentTargetMs = targetMs
         estTotalMs = totalEstimatedMs
-        invalidate()
+        if (isShown) {
+            invalidate()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -119,8 +121,8 @@ class LatencyGraphView @JvmOverloads constructor(
         fillPath.close()
 
         val isWarn = currentBufferMs > currentTargetMs + 20f
-        val strokeColor = if (isWarn) Color.parseColor("#FFB74D") else Color.parseColor("#7BDCA8")
-        val topFill = if (isWarn) Color.parseColor("#44FFB74D") else Color.parseColor("#447BDCA8")
+        val strokeColor = if (isWarn) Color.parseColor("#F5B849") else Color.parseColor("#3DD68C")
+        val topFill = if (isWarn) Color.parseColor("#44F5B849") else Color.parseColor("#443DD68C")
         linePaint.color = strokeColor
         fillPaint.shader = LinearGradient(0f, headerH, 0f, h, topFill, Color.TRANSPARENT, Shader.TileMode.CLAMP)
 

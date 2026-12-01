@@ -122,8 +122,6 @@ if (-not $devices) {
 Write-Host "`n[3/3] Device detected! Stopping old instance, installing fresh APK, and launching..." -ForegroundColor Green
 & $adb shell am force-stop com.hasan.airspeaker
 & $adb shell am force-stop com.hasan.airspeaker.v2
-& $adb shell am force-stop com.hasan.phonespeaker.v2
-& $adb shell am force-stop com.hasan.phonespeaker
 
 Write-Host "Installing $apkPath ..." -ForegroundColor Cyan
 & $adb install -r -t $apkPath

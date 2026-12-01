@@ -12,7 +12,7 @@
         android:orientation="vertical"
         android:padding="14dp">
 
-        <!-- Header -->
+        <!-- Header & Single-Line Connection Status Pill -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -25,46 +25,45 @@
                 android:layout_weight="1"
                 android:text="AirSpeaker"
                 android:textColor="@color/m3_on_surface"
-                android:textSize="18sp"
+                android:textSize="20sp"
                 android:textStyle="bold"
-                android:fontFamily="sans-serif" />
+                android:fontFamily="sans-serif-medium" />
 
             <TextView
-                android:id="@+id/tvSyncRev"
+                android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="REV: 1"
+                android:background="@drawable/bg_status_pill"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="5dp"
+                android:paddingBottom="5dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:text="Ready • Port 5004"
                 android:textColor="@color/m3_on_surface_variant"
                 android:textSize="11sp"
-                android:fontFamily="sans-serif" />
+                android:fontFamily="sans-serif-medium" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnHelp"
                 style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="42dp"
+                android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:layout_marginStart="8dp"
                 android:padding="0dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                app:cornerRadius="18dp"
+                app:backgroundTint="@color/m3_surface_container"
                 android:text="?"
-                android:textColor="@color/m3_tertiary"
+                android:textColor="@color/m3_on_surface_variant"
                 app:strokeColor="@color/m3_outline"
                 app:strokeWidth="1dp"
                 android:fontFamily="sans-serif"
                 android:textStyle="bold"
                 android:textSize="14sp" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="STATUS: STOPPED"
-            android:textColor="@color/m3_on_surface_variant"
-            android:textSize="12sp"
-            android:fontFamily="sans-serif" />
 
         <!-- Tab Bar -->
         <LinearLayout
@@ -148,15 +147,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:background="@color/m3_surface_container"
-                android:padding="10dp"
+                android:background="@drawable/bg_card_studio"
+                android:padding="14dp"
                 android:layout_marginBottom="10dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
-                    android:gravity="top">
+                    android:gravity="center_vertical">
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -168,87 +167,21 @@
                             android:id="@+id/tvConnectedDeviceTitle"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="💻 Connected PC: Searching..."
-                            android:textColor="@color/m3_primary"
+                            android:text="Searching for PC sender..."
+                            android:textColor="@color/m3_on_surface"
                             android:textSize="14sp"
                             android:textStyle="bold"
-                            android:fontFamily="sans-serif" />
+                            android:fontFamily="sans-serif-medium" />
 
                         <TextView
                             android:id="@+id/tvConnectedDeviceSub"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="📱 This Phone: Detecting..."
+                            android:layout_marginTop="3dp"
+                            android:text="Detecting local IP..."
                             android:textColor="@color/m3_on_surface_variant"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:layout_marginTop="4dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Port: "
-                                android:textColor="@color/m3_on_surface_variant"
-                                android:textSize="12sp"
-                                android:fontFamily="sans-serif" />
-
-                            <EditText
-                                android:id="@+id/etPhoneListenPort"
-                                android:layout_width="70dp"
-                                android:layout_height="36dp"
-                                android:background="@drawable/bg_m3_input"
-                                android:textColor="@color/m3_on_surface"
-                                android:paddingStart="6dp"
-                                android:paddingEnd="6dp"
-                                android:text="5004"
-                                android:textSize="12sp"
-                                android:fontFamily="sans-serif"
-                                android:singleLine="true"
-                                android:inputType="number" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnApplyPhonePort"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="34dp"
-                                android:layout_marginStart="6dp"
-                                android:minWidth="0dp"
-                                android:paddingStart="8dp"
-                                android:paddingEnd="8dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:text="APPLY"
-                                android:textColor="@color/m3_primary"
-                                app:strokeColor="@color/m3_outline"
-                                app:strokeWidth="1dp"
-                                android:fontFamily="sans-serif"
-                                android:textSize="11sp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnCopyPhoneIpPort"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="34dp"
-                                android:layout_marginStart="6dp"
-                                android:minWidth="0dp"
-                                android:paddingStart="8dp"
-                                android:paddingEnd="8dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:text="📋 COPY"
-                                android:textColor="@color/m3_primary"
-                                app:strokeColor="@color/m3_outline"
-                                app:strokeWidth="1dp"
-                                android:fontFamily="sans-serif"
-                                android:textSize="11sp" />
-                        </LinearLayout>
                     </LinearLayout>
 
                     <com.google.android.material.button.MaterialButton
@@ -1171,213 +1104,266 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <!-- ========================================================= -->
-            <!-- 1. INITIAL SCREEN: 2-BUTTON CHOOSER (HOST vs JOIN)        -->
-            <!-- ========================================================= -->
+            <!-- 1. STEP 1: PARTY CHOOSER -->
             <LinearLayout
                 android:id="@+id/layoutPartyChooser"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:layout_marginTop="8dp"
-                android:padding="8dp"
-                android:background="@color/m3_surface_container">
+                android:layout_marginTop="4dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="🎉 PARTY MODE — MULTI-DEVICE WIRELESS AUDIO"
-                    android:textColor="@color/m3_primary"
-                    android:textSize="13sp"
+                    android:text="Party Mode"
+                    android:textColor="@color/m3_on_surface"
+                    android:textSize="18sp"
                     android:textStyle="bold"
-                    android:fontFamily="sans-serif"
+                    android:fontFamily="sans-serif-medium"
                     android:gravity="center" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Independent from Normal 1-to-1 Mode.&#10;Choose how you want to use Party Mode:"
+                    android:layout_marginBottom="16dp"
+                    android:text="Stream synced wireless audio across multiple phones and PCs."
                     android:textColor="@color/m3_on_surface_variant"
-                    android:textSize="11sp"
+                    android:textSize="12sp"
                     android:fontFamily="sans-serif"
                     android:gravity="center" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPartyChooseHost"
-                    android:layout_width="match_parent"
-                    android:layout_height="72dp"
-                    android:layout_marginTop="16dp"
-                    android:text="[ 👑 HOST A PARTY ]&#10;Create Host IP &amp; QR Code to Broadcast Sound"
-                    android:textColor="@color/m3_tertiary"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:fontFamily="sans-serif"
-                    app:backgroundTint="@color/m3_primary_container"
-                    app:strokeColor="@color/m3_outline"
-                    app:strokeWidth="2dp"
-                    app:cornerRadius="8dp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPartyChooseJoin"
-                    android:layout_width="match_parent"
-                    android:layout_height="72dp"
-                    android:layout_marginTop="12dp"
-                    android:text="[ 🎧 JOIN A PARTY ]&#10;Scan for Hosts or Scan QR Code to Listen"
-                    android:textColor="@color/m3_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:fontFamily="sans-serif"
-                    app:backgroundTint="@color/m3_primary_container"
-                    app:strokeColor="@color/m3_outline"
-                    app:strokeWidth="2dp"
-                    app:cornerRadius="8dp" />
-
-                <TextView
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="💡 Tip: Normal Mode (PLAYER tab) streams directly PC ↔ Phone.&#10;Party Mode connects multiple devices concurrently."
-                    android:textColor="@color/m3_on_surface_variant"
-                    android:textSize="10sp"
-                    android:fontFamily="sans-serif"
-                    android:gravity="center" />
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_card_studio"
+                    android:padding="16dp"
+                    android:layout_marginBottom="12dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Host a Party"
+                        android:textColor="@color/m3_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="12dp"
+                        android:text="Broadcast audio to nearby devices with a scannable QR code."
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPartyChooseHost"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:text="Host a Party"
+                        android:textAllCaps="false"
+                        android:textColor="@color/m3_tertiary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium"
+                        app:backgroundTint="@color/m3_tertiary_container"
+                        app:strokeWidth="0dp"
+                        app:cornerRadius="14dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_card_studio"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Join a Party"
+                        android:textColor="@color/m3_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="12dp"
+                        android:text="Listen to a nearby host or scan a QR code, with optional hotspot repeater."
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPartyChooseJoin"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:text="Join a Party"
+                        android:textAllCaps="false"
+                        android:textColor="@color/m3_on_primary_container"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium"
+                        app:backgroundTint="@color/m3_primary_container"
+                        app:strokeWidth="0dp"
+                        app:cornerRadius="14dp" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- ========================================================= -->
-            <!-- 2. HOST SECTION (Shown ONLY when user taps HOST)          -->
-            <!-- ========================================================= -->
+            <!-- 2. STEP 2A: HOST VIEW -->
             <LinearLayout
                 android:id="@+id/layoutPartyHostSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="4dp">
 
-                <!-- Host Top Back Row -->
+                <!-- Host Top Bar -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
-                    android:layout_marginBottom="6dp">
+                    android:layout_marginBottom="10dp">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnPartyHostBack"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
-                        android:text="[ ← BACK ]"
-                        android:textColor="@color/m3_tertiary"
+                        android:textAllCaps="false"
+                        android:text="← Back"
+                        android:textColor="@color/m3_on_surface_variant"
+                        app:backgroundTint="@color/m3_surface_container"
                         app:strokeColor="@color/m3_outline"
                         app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp" />
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="12sp" />
 
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:layout_marginStart="8dp"
-                        android:text="👑 HOST PARTY MODE"
-                        android:textColor="@color/m3_tertiary"
-                        android:textSize="12sp"
+                        android:layout_marginStart="10dp"
+                        android:text="Host Party"
+                        android:textColor="@color/m3_on_surface"
+                        android:textSize="15sp"
                         android:textStyle="bold"
-                        android:fontFamily="sans-serif" />
+                        android:fontFamily="sans-serif-medium" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnEqualizerPartyHost"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
-                        android:layout_marginStart="6dp"
                         android:minWidth="0dp"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:text="≡ EQ"
+                        android:text="EQ"
                         android:textColor="@color/m3_primary"
-                        app:backgroundTint="@color/m3_primary_container"
+                        app:backgroundTint="@color/m3_surface_high"
                         app:strokeColor="@color/m3_outline"
                         app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- Host IP Reveal Banner -->
-                <TextView
-                    android:id="@+id/tvPartyHostIpBanner"
+                <!-- Prominent Start / Stop Party Broadcast Button -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnTogglePartyHost"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_m3_input"
-                    android:padding="10dp"
-                    android:text="👑 HOST IP: Loading..."
+                    android:layout_height="52dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="Start Party Broadcast"
+                    android:textAllCaps="false"
                     android:textColor="@color/m3_tertiary"
-                    android:textSize="13sp"
+                    android:textSize="14sp"
                     android:textStyle="bold"
-                    android:fontFamily="sans-serif" />
+                    android:fontFamily="sans-serif-medium"
+                    app:backgroundTint="@color/m3_tertiary_container"
+                    app:strokeWidth="0dp"
+                    app:cornerRadius="16dp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Other phones or PCs connect to your Hotspot / Wi-Fi and join using this IP or by scanning the QR code below:"
-                    android:textColor="#AAAAAA"
-                    android:textSize="11sp"
-                    android:fontFamily="sans-serif" />
-
-                <!-- QR Code View -->
+                <!-- Side-by-Side Host IP + Scannable QR Code Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center_horizontal"
-                    android:layout_marginTop="8dp">
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/bg_card_studio"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="12dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvPartyHostIpBanner"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_m3_input"
+                            android:padding="8dp"
+                            android:text="Host IP: Detecting..."
+                            android:textColor="@color/m3_tertiary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:fontFamily="monospace" />
+
+                        <TextView
+                            android:id="@+id/tvPartyHostQrHint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Scan QR with nearby devices or tap QR to copy join link"
+                            android:textColor="@color/m3_on_surface_variant"
+                            android:textSize="11sp"
+                            android:fontFamily="sans-serif" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRefreshHostIpQr"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:layout_marginTop="6dp"
+                            android:textAllCaps="false"
+                            android:text="↻ Refresh IP &amp; QR"
+                            android:textColor="@color/m3_primary"
+                            app:backgroundTint="@color/m3_surface_high"
+                            app:strokeWidth="0dp"
+                            android:fontFamily="sans-serif"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <ImageView
                         android:id="@+id/ivPartyHostQr"
-                        android:layout_width="170dp"
-                        android:layout_height="170dp"
+                        android:layout_width="112dp"
+                        android:layout_height="112dp"
                         android:background="#FFFFFF"
-                        android:padding="6dp"
+                        android:padding="5dp"
                         android:scaleType="fitCenter"
                         android:contentDescription="Party Host QR Code" />
-
-                    <TextView
-                        android:id="@+id/tvPartyHostQrHint"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="Scan with another phone • Tap QR to copy link"
-                        android:textColor="@color/m3_primary"
-                        android:textSize="11sp"
-                        android:fontFamily="sans-serif" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnRefreshHostIpQr"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:layout_marginTop="6dp"
-                        android:text="↻ REFRESH HOST IP &amp; QR"
-                        android:textColor="@color/m3_primary"
-                        app:strokeColor="@color/m3_outline"
-                        app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp" />
                 </LinearLayout>
 
-                <!-- Host Action Button -->
                 <CheckBox
                     android:id="@+id/cbPartyBroadcastInternal"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="6dp"
                     android:text="Broadcast this phone's audio"
-                    android:textColor="@color/m3_primary"
+                    android:textColor="@color/m3_on_surface"
                     android:textSize="12sp"
                     android:fontFamily="sans-serif" />
 
@@ -1385,26 +1371,10 @@
                     android:id="@+id/tvPartyHostModeHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
                     android:text="Relay mode: stream from PC to this phone's IP to feed the party."
                     android:textColor="@color/m3_on_surface_variant"
-                    android:textSize="10sp"
+                    android:textSize="11sp"
                     android:fontFamily="sans-serif" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnTogglePartyHost"
-                    android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="10dp"
-                    android:text="Start Party Broadcast"
-                    android:textColor="@color/m3_tertiary"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:fontFamily="sans-serif"
-                    app:backgroundTint="@color/m3_primary_container"
-                    app:strokeColor="@color/m3_outline"
-                    app:strokeWidth="1dp"
-                    app:cornerRadius="20dp" />
 
                 <!-- Host Stream Quality & Bandwidth Card -->
                 <LinearLayout
@@ -1557,74 +1527,90 @@
                     app:haloColor="@color/m3_primary_halo" />
 
                 <!-- Connected Party Members -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="CONNECTED JOINERS (ONLY ACTIVE MEMBERS):"
-                    android:textColor="@color/m3_on_surface_variant"
-                    android:textSize="12sp"
-                    android:fontFamily="sans-serif" />
-
-                <TextView
-                    android:id="@+id/tvPartyHostPeersList"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:background="@color/m3_surface_container"
-                    android:padding="8dp"
-                    android:text="Waiting for other devices to join..."
-                    android:textColor="#CCCCCC"
-                    android:textSize="12sp"
-                    android:fontFamily="sans-serif" />
-
-                <!-- Manual Peer Add Bar -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:layout_marginTop="6dp">
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card_studio"
+                    android:orientation="vertical"
+                    android:padding="12dp">
 
-                    <EditText
-                        android:id="@+id/etPartyPeerIp"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_m3_input"
-                        android:hint="Add Peer IP (e.g. 192.168.43.105)"
-                        android:textColorHint="#555555"
-                        android:textColor="@color/m3_on_surface"
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="CONNECTED JOINERS"
+                        android:textColor="@color/m3_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <TextView
+                        android:id="@+id/tvPartyHostPeersList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Waiting for devices to join..."
+                        android:textColor="@color/m3_on_surface_variant"
                         android:textSize="12sp"
-                        android:fontFamily="sans-serif"
-                        android:inputType="textUri"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp" />
+                        android:fontFamily="sans-serif" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnAddPartyPeer"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:layout_marginEnd="4dp"
-                        android:text="ADD IP"
-                        android:textColor="@color/m3_tertiary"
-                        app:strokeColor="@color/m3_outline"
-                        app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp" />
+                    <LinearLayout
+                        android:id="@+id/layoutPartyHostPeersContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnClearPartyPeers"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:text="CLEAR"
-                        android:textColor="@color/m3_error"
-                        app:strokeColor="@color/m3_error"
-                        app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp" />
+                    <!-- Manual Peer Add Bar -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="8dp">
+
+                        <EditText
+                            android:id="@+id/etPartyPeerIp"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_m3_input"
+                            android:hint="Add Peer IP (e.g. 192.168.43.105)"
+                            android:textColorHint="@color/m3_on_surface_variant"
+                            android:textColor="@color/m3_on_surface"
+                            android:textSize="12sp"
+                            android:fontFamily="monospace"
+                            android:inputType="textUri"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnAddPartyPeer"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:layout_marginEnd="4dp"
+                            android:textAllCaps="false"
+                            android:text="Add"
+                            android:textColor="@color/m3_tertiary"
+                            app:backgroundTint="@color/m3_surface_high"
+                            app:strokeWidth="0dp"
+                            android:fontFamily="sans-serif-medium"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnClearPartyPeers"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:textAllCaps="false"
+                            android:text="Clear"
+                            android:textColor="@color/m3_error"
+                            app:backgroundTint="@color/m3_error_container"
+                            app:strokeWidth="0dp"
+                            android:fontFamily="sans-serif-medium"
+                            android:textSize="12sp" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <com.hasan.airspeaker.LatencyGraphView
@@ -1634,241 +1620,249 @@
                     android:layout_marginTop="12dp" />
             </LinearLayout>
 
-            <!-- ========================================================= -->
-            <!-- 3. JOIN SECTION (Ultra-Clean Joiner UI)                   -->
-            <!-- ========================================================= -->
+            <!-- 3. STEP 2B: JOIN VIEW -->
             <LinearLayout
                 android:id="@+id/layoutPartyJoinSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="4dp">
 
-                <!-- Join Top Back Row -->
+                <!-- Join Top Bar -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
-                    android:layout_marginBottom="8dp">
+                    android:layout_marginBottom="10dp">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnPartyJoinBack"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
-                        android:text="[ ← BACK ]"
-                        android:textColor="@color/m3_primary"
+                        android:textAllCaps="false"
+                        android:text="← Back"
+                        android:textColor="@color/m3_on_surface_variant"
+                        app:backgroundTint="@color/m3_surface_container"
                         app:strokeColor="@color/m3_outline"
                         app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp" />
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="12sp" />
 
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:layout_marginStart="8dp"
-                        android:text="🎧 JOIN PARTY"
-                        android:textColor="@color/m3_primary"
-                        android:textSize="12sp"
+                        android:layout_marginStart="10dp"
+                        android:text="Join Party"
+                        android:textColor="@color/m3_on_surface"
+                        android:textSize="15sp"
                         android:textStyle="bold"
-                        android:fontFamily="sans-serif" />
+                        android:fontFamily="sans-serif-medium" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnScanPartyQrCamera"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
-                        android:text="📷 SCAN"
-                        android:textColor="@color/m3_tertiary"
-                        app:strokeColor="@color/m3_outline"
-                        app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp" />
+                        android:visibility="gone"
+                        android:text="Scan" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnEqualizerPartyJoin"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
-                        android:layout_marginStart="6dp"
                         android:minWidth="0dp"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:text="≡ EQ"
+                        android:text="EQ"
                         android:textColor="@color/m3_primary"
-                        app:backgroundTint="@color/m3_primary_container"
+                        app:backgroundTint="@color/m3_surface_high"
                         app:strokeColor="@color/m3_outline"
                         app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- Prominent Scan QR Code Button -->
+                <!-- One-Tap Scan QR Code Button -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnScanPartyQrCameraLarge"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="52dp"
                     android:layout_marginBottom="12dp"
-                    android:text="📷  SCAN PARTY QR CODE"
-                    android:textColor="@color/m3_primary"
+                    android:text="Scan QR Code"
+                    android:textAllCaps="false"
+                    android:textColor="@color/m3_on_primary_container"
                     android:textSize="14sp"
                     android:textStyle="bold"
-                    android:fontFamily="sans-serif"
+                    android:fontFamily="sans-serif-medium"
                     app:backgroundTint="@color/m3_primary_container"
-                    app:strokeColor="@color/m3_outline"
-                    app:strokeWidth="1dp"
-                    app:cornerRadius="20dp" />
+                    app:strokeWidth="0dp"
+                    app:cornerRadius="16dp" />
 
-                <!-- Discovered Hosts Section -->
+                <!-- Active Party Hosts Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
+                    android:background="@drawable/bg_card_studio"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="ACTIVE PARTY HOSTS"
+                            android:textColor="@color/m3_primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            android:fontFamily="sans-serif-medium" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRescanPartyHosts"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:textAllCaps="false"
+                            android:text="↻ Rescan"
+                            android:textColor="@color/m3_primary"
+                            app:backgroundTint="@color/m3_surface_high"
+                            app:strokeWidth="0dp"
+                            android:fontFamily="sans-serif"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <TextView
-                        android:layout_width="0dp"
+                        android:id="@+id/tvPartyDiscoveredHosts"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="📡 ACTIVE PARTY HOSTS ON NETWORK:"
+                        android:layout_marginTop="6dp"
+                        android:text="Scanning Wi-Fi / Hotspot for nearby hosts..."
                         android:textColor="@color/m3_on_surface_variant"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
+                        android:textSize="12sp"
                         android:fontFamily="sans-serif" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnRescanPartyHosts"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:text="↻ SCAN"
-                        android:textColor="@color/m3_primary"
-                        app:strokeColor="@color/m3_outline"
-                        app:strokeWidth="1dp"
-                        android:fontFamily="sans-serif"
-                        android:textSize="10sp" />
+                    <LinearLayout
+                        android:id="@+id/layoutDiscoveredHostsList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:layout_marginTop="6dp" />
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/tvPartyDiscoveredHosts"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:background="@drawable/bg_m3_input"
-                    android:padding="8dp"
-                    android:text="Waiting for party hosts... Tap a host below to connect:"
-                    android:textColor="@color/m3_primary"
-                    android:textSize="11sp"
-                    android:fontFamily="sans-serif" />
-
-                <!-- Dynamic Clickable Host Buttons Container -->
-                <LinearLayout
-                    android:id="@+id/layoutDiscoveredHostsList"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:layout_marginTop="4dp" />
-
-                <!-- Party Join Status Banner -->
+                <!-- Party Join Status & Compact Leave Button -->
                 <TextView
                     android:id="@+id/tvPartyJoinStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:background="@color/m3_surface_container"
-                    android:padding="10dp"
-                    android:text="PARTY JOINER: Standby (Scan QR or tap an active host above)"
-                    android:textColor="@color/m3_tertiary"
+                    android:background="@drawable/bg_card_studio"
+                    android:padding="12dp"
+                    android:text="Standby • Tap Join on a host or scan a QR code"
+                    android:textColor="@color/m3_on_surface_variant"
                     android:textSize="12sp"
                     android:fontFamily="sans-serif" />
 
-                <!-- Join / Leave Action Button -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnTogglePartyJoin"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
-                    android:layout_marginTop="6dp"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
                     android:text="Leave Party"
+                    android:textAllCaps="false"
                     android:textColor="@color/m3_error"
                     android:textSize="13sp"
                     android:textStyle="bold"
-                    android:fontFamily="sans-serif"
+                    android:fontFamily="sans-serif-medium"
                     android:visibility="gone"
-                    app:backgroundTint="@color/m3_primary_container"
-                    app:strokeColor="@color/m3_error"
-                    app:strokeWidth="1dp"
-                    app:cornerRadius="20dp" />
+                    app:backgroundTint="@color/m3_error_container"
+                    app:strokeWidth="0dp"
+                    app:cornerRadius="14dp" />
 
-                <!-- Read-Only Host-Controlled Stream Settings (Joiners Cannot Edit) -->
-                <LinearLayout android:background="@drawable/bg_m3_input" android:id="@+id/cardPartyJoinHostSettings" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:layout_width="match_parent" android:orientation="vertical" android:padding="10dp">
+                <!-- Read-Only Host Stream Badge -->
+                <LinearLayout android:background="@drawable/bg_card_studio" android:id="@+id/cardPartyJoinHostSettings" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:layout_width="match_parent" android:orientation="vertical" android:padding="12dp">
 
-                    <TextView android:fontFamily="sans-serif" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="🔒 STREAM QUALITY &amp; DELAY (HOST-CONTROLLED):" android:textColor="@color/m3_primary" android:textSize="11sp" android:textStyle="bold"/>
+                    <TextView android:fontFamily="sans-serif-medium" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="HOST STREAM" android:textColor="@color/m3_on_surface_variant" android:textSize="11sp" android:textStyle="bold"/>
 
                     <TextView android:fontFamily="monospace" android:id="@+id/tvPartyJoinHostCodecBitrate" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:layout_width="match_parent" android:text="Codec: Lossless PCM16  •  Bitrate: 192 kbps" android:textColor="@color/m3_on_surface" android:textSize="12sp"/>
 
                     <TextView android:fontFamily="monospace" android:id="@+id/tvPartyJoinHostBufferDelay" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:layout_width="match_parent" android:text="Buffer: AUTO  •  Target Delay: 30 ms" android:textColor="@color/m3_tertiary" android:textSize="12sp"/>
-
-                    <TextView android:fontFamily="sans-serif" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:layout_width="match_parent" android:text="Only the Party Host can change bitrate, buffer size, and target delay." android:textColor="@color/m3_on_surface_variant" android:textSize="10sp"/>
                 </LinearLayout>
 
                 <com.hasan.airspeaker.LatencyGraphView
                     android:id="@+id/latencyGraphPartyJoin"
                     android:layout_width="match_parent"
                     android:layout_height="96dp"
-                    android:layout_marginTop="12dp" />
+                    android:layout_marginTop="10dp" />
 
-                <!-- ===================================================== -->
-                <!-- 4. POST-JOIN EXTEND PARTY CARD                        -->
-                <!-- (Visible ONLY after successfully joining a host)      -->
-                <!-- ===================================================== -->
+                <!-- Collapsible Extend Party (Hotspot Repeater) -->
                 <LinearLayout
                     android:id="@+id/layoutPartyExtendCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:background="@color/m3_surface_container"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card_studio"
                     android:orientation="vertical"
                     android:visibility="gone"
                     android:padding="12dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif"
-                        android:text="📡 EXTEND THIS PARTY (HOTSPOT REPEATER)"
-                        android:textColor="@color/m3_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:fontFamily="sans-serif"
-                        android:text="You have joined the party! Turn on your Mobile Hotspot and tap Extend below to generate your own Extended Host IP &amp; QR code so other people can connect to you:"
-                        android:textColor="#AABBCC"
-                        android:textSize="11sp" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical"
+                            android:layout_marginEnd="8dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnToggleExtendParty"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp"
-                        android:layout_marginTop="8dp"
-                        android:text="Extend Party"
-                        android:textColor="@color/m3_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:fontFamily="sans-serif"
-                        app:backgroundTint="@color/m3_primary_container"
-                        app:strokeColor="@color/m3_outline"
-                        app:strokeWidth="1dp"
-                        app:cornerRadius="20dp" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:text="Extend Party (Hotspot Repeater)"
+                                android:textColor="@color/m3_on_surface"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif"
+                                android:text="Share this stream with devices on your hotspot"
+                                android:textColor="@color/m3_on_surface_variant"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnToggleExtendParty"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:text="Extend Party"
+                            android:textAllCaps="false"
+                            android:textColor="@color/m3_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:fontFamily="sans-serif-medium"
+                            app:backgroundTint="@color/m3_surface_high"
+                            app:strokeWidth="0dp"
+                            app:cornerRadius="14dp" />
+                    </LinearLayout>
 
                     <!-- Collapsible Extended Host IP + QR Code + Connected Downstream Peers -->
                     <LinearLayout
@@ -1961,32 +1955,34 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:layout_marginTop="6dp"
-                android:layout_marginBottom="4dp"
-                android:background="@color/m3_surface_container"
-                android:padding="12dp">
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_card_studio"
+                android:padding="14dp">
 
                 <TextView
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AirSpeaker v1.4.0"
-                    android:textColor="@color/m3_primary"
-                    android:textSize="12sp"
+                    android:text="AirSpeaker v1.5.0"
+                    android:textColor="@color/m3_on_surface"
+                    android:textSize="14sp"
                     android:textStyle="bold"
-                    android:fontFamily="sans-serif" />
+                    android:fontFamily="sans-serif-medium" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCheckForUpdates"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:layout_marginTop="8dp"
-                    android:text="🔄 CHECK FOR UPDATES"
-                    android:textColor="@color/m3_primary"
-                    app:strokeColor="@color/m3_outline"
-                    app:strokeWidth="1dp"
-                    android:fontFamily="sans-serif"
+                    android:layout_marginTop="10dp"
+                    android:textAllCaps="false"
+                    android:text="Check for Updates"
+                    android:textColor="@color/m3_on_primary_container"
+                    app:backgroundTint="@color/m3_primary_container"
+                    app:strokeWidth="0dp"
+                    app:cornerRadius="14dp"
+                    android:fontFamily="sans-serif-medium"
                     android:textSize="12sp" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnDownloadUpdate"
@@ -1994,10 +1990,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
-                    android:text="⬇ DOWNLOAD UPDATE"
+                    android:textAllCaps="false"
+                    android:text="Download Update"
                     android:textColor="@color/m3_on_tertiary_container"
                     app:backgroundTint="@color/m3_tertiary_container"
-                    android:fontFamily="sans-serif"
+                    app:cornerRadius="14dp"
+                    android:fontFamily="sans-serif-medium"
                     android:textStyle="bold"
                     android:textSize="12sp"
                     android:visibility="gone" />
@@ -2006,7 +2004,7 @@
                     android:id="@+id/tvUpdateStatus"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:text=""
                     android:textColor="@color/m3_on_surface_variant"
                     android:textSize="11sp"
@@ -2041,10 +2039,11 @@
                         android:layout_height="44dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="6dp"
-                        android:text="⚡ Install Now"
+                        android:text="Install Now"
                         android:textAllCaps="false"
                         android:textColor="@color/m3_on_tertiary_container"
                         app:backgroundTint="@color/m3_tertiary_container"
+                        app:cornerRadius="14dp"
                         android:fontFamily="sans-serif-medium"
                         android:textSize="12sp" />
 
@@ -2055,212 +2054,313 @@
                         android:layout_height="44dp"
                         android:layout_weight="1"
                         android:layout_marginStart="6dp"
-                        android:text="📂 See in Files"
+                        android:text="Show in Files"
                         android:textAllCaps="false"
                         android:textColor="@color/m3_on_secondary_container"
                         app:backgroundTint="@color/m3_secondary_container"
+                        app:cornerRadius="14dp"
                         android:fontFamily="sans-serif-medium"
                         android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Output Engine -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="AUDIO OUTPUT ENGINE:"
-                android:textColor="@color/m3_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:fontFamily="sans-serif" />
-
-            <RadioGroup
-                android:id="@+id/rgOutputEngine"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp">
-
-                <RadioButton
-                    android:id="@+id/rbEngineOboe"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Oboe / AAudio (Low-Latency MMAP)"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-
-                <RadioButton
-                    android:id="@+id/rbEngineAudioTrack"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="AudioTrack Standard Output"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-            </RadioGroup>
-
-            <!-- Audio Effects / Loudness -->
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/switchAudioFx"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Allow System Audio Effects (Dolby / Wavelet)"
-                android:textColor="@color/m3_on_surface"
-                android:fontFamily="sans-serif"
-                
-                
-                 />
-
+            <!-- Universal Master Equalizer Card -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:orientation="vertical"
+                android:background="@drawable/bg_card_studio"
+                android:padding="14dp"
+                android:layout_marginBottom="10dp">
 
-                <TextView
-                    android:layout_width="0dp"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="sans-serif"
-                    android:text="UNIVERSAL DEVICE EQUALIZER (MASTER EQ):"
-                    android:textColor="@color/m3_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEqualizerUniversal"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:text="≡ EQ"
-                    android:textColor="@color/m3_primary"
-                    app:backgroundTint="@color/m3_primary_container"
-                    app:strokeColor="@color/m3_outline"
-                    app:strokeWidth="1dp"
-                    android:fontFamily="sans-serif"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="UNIVERSAL MASTER EQUALIZER"
+                        android:textColor="@color/m3_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnEqualizerUniversal"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="6dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="EQ"
+                        android:textColor="@color/m3_primary"
+                        app:backgroundTint="@color/m3_surface_high"
+                        app:strokeColor="@color/m3_outline"
+                        app:strokeWidth="1dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <CheckBox android:fontFamily="sans-serif" android:id="@+id/cbUniversalEqServeHost" android:layout_height="wrap_content" android:layout_width="match_parent" android:text="Apply to Outbound TX (Serve &amp; Party Host)" android:textColor="@color/m3_on_surface" android:textSize="12sp"/>
+
+                <CheckBox android:fontFamily="sans-serif" android:id="@+id/cbUniversalEqPlayJoin" android:layout_height="wrap_content" android:layout_width="match_parent" android:text="Apply to Inbound RX (Play &amp; Party Join)" android:textColor="@color/m3_on_surface" android:textSize="12sp"/>
             </LinearLayout>
 
-            <CheckBox android:fontFamily="sans-serif" android:id="@+id/cbUniversalEqServeHost" android:layout_height="wrap_content" android:layout_width="match_parent" android:text="Apply Universal EQ to Hosting &amp; Serving (SERVE / HOST)" android:textColor="@color/m3_on_surface" android:textSize="11sp"/>
-
-            <CheckBox android:fontFamily="sans-serif" android:id="@+id/cbUniversalEqPlayJoin" android:layout_height="wrap_content" android:layout_width="match_parent" android:text="Apply Universal EQ to Playing &amp; Joining (PLAY / JOIN)" android:textColor="@color/m3_on_surface" android:textSize="11sp"/>
-
-            <!-- Exclusive Audio Mode -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="EXCLUSIVE AUDIO (AUDIO FOCUS):"
-                android:textColor="@color/m3_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:fontFamily="sans-serif" />
-
-            <RadioGroup
-                android:id="@+id/rgExclusiveMode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp">
-
-                <RadioButton
-                    android:id="@+id/rbFocusMix"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Mix With Others (Listen simultaneously)"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-
-                <RadioButton
-                    android:id="@+id/rbFocusExclusive"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Activated (Mute on other app playback)"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-
-                <RadioButton
-                    android:id="@+id/rbFocusAlways"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Always Play (Continue during calls)"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-            </RadioGroup>
-
-            <!-- Headset disconnect switch -->
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/switchHeadsetDisconnect"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Pause stream on headset disconnection"
-                android:textColor="@color/m3_on_surface"
-                android:fontFamily="sans-serif"
-                
-                
-                 />
-
-            <!-- Battery Optimization -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnBatteryOpt"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                app:strokeColor="#666666"
-                android:textColor="@color/m3_on_surface"
-                android:text="CHECK BATTERY OPTIMIZATION"
-                android:textSize="12sp"
-                android:fontFamily="sans-serif" />
-
-            <!-- Local IPs Section -->
+            <!-- Collapsible Advanced Drawer -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:layout_marginTop="12dp"
-                android:gravity="center_vertical">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="AVAILABLE ADAPTER IPS:"
-                    android:textColor="@color/m3_on_surface"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    android:fontFamily="sans-serif" />
+                android:orientation="vertical"
+                android:background="@drawable/bg_card_studio"
+                android:padding="12dp">
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnRefreshIps"
+                    android:id="@+id/btnSettingsAdvancedToggle"
                     style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="REFRESH"
-                    android:textColor="@color/m3_on_surface"
-                    android:fontFamily="sans-serif" />
-            </LinearLayout>
+                    android:gravity="start|center_vertical"
+                    android:text="▸  Advanced (Engine, Ports, Network)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/m3_primary"
+                    android:textSize="13sp"
+                    android:fontFamily="sans-serif-medium" />
 
-            <TextView
-                android:id="@+id/tvIpList"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@color/m3_surface_container"
-                android:padding="8dp"
-                android:text="Scanning interfaces..."
-                android:textColor="#CCCCCC"
-                android:textSize="12sp"
-                android:fontFamily="sans-serif" />
+                <LinearLayout
+                    android:id="@+id/layoutSettingsAdvancedContent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    android:paddingTop="6dp">
+
+                    <!-- Manual Listen Port Override -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="LISTEN PORT OVERRIDE:"
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="10dp">
+
+                        <EditText
+                            android:id="@+id/etPhoneListenPort"
+                            android:layout_width="76dp"
+                            android:layout_height="38dp"
+                            android:background="@drawable/bg_m3_input"
+                            android:textColor="@color/m3_on_surface"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="5004"
+                            android:textSize="12sp"
+                            android:fontFamily="monospace"
+                            android:singleLine="true"
+                            android:inputType="number" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnApplyPhonePort"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginStart="6dp"
+                            android:textAllCaps="false"
+                            android:text="Apply"
+                            android:textColor="@color/m3_primary"
+                            app:backgroundTint="@color/m3_surface_high"
+                            android:fontFamily="sans-serif"
+                            android:textSize="11sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyPhoneIpPort"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginStart="6dp"
+                            android:textAllCaps="false"
+                            android:text="Copy IP:Port"
+                            android:textColor="@color/m3_tertiary"
+                            app:backgroundTint="@color/m3_surface_high"
+                            android:fontFamily="sans-serif"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <!-- Output Engine -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="AUDIO OUTPUT ENGINE:"
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <RadioGroup
+                        android:id="@+id/rgOutputEngine"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp">
+
+                        <RadioButton
+                            android:id="@+id/rbEngineOboe"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="Oboe / AAudio (Low-Latency MMAP)"
+                            android:textColor="@color/m3_on_surface"
+                            android:fontFamily="sans-serif" />
+
+                        <RadioButton
+                            android:id="@+id/rbEngineAudioTrack"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="AudioTrack Standard Output"
+                            android:textColor="@color/m3_on_surface"
+                            android:fontFamily="sans-serif" />
+                    </RadioGroup>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchAudioFx"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Allow System Audio Effects (Dolby / Wavelet)"
+                        android:textColor="@color/m3_on_surface"
+                        android:fontFamily="sans-serif" />
+
+                    <!-- Exclusive Audio Mode -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="EXCLUSIVE AUDIO (AUDIO FOCUS):"
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <RadioGroup
+                        android:id="@+id/rgExclusiveMode"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp">
+
+                        <RadioButton
+                            android:id="@+id/rbFocusMix"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="Mix With Others (Listen simultaneously)"
+                            android:textColor="@color/m3_on_surface"
+                            android:fontFamily="sans-serif" />
+
+                        <RadioButton
+                            android:id="@+id/rbFocusExclusive"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Activated (Mute on other app playback)"
+                            android:textColor="@color/m3_on_surface"
+                            android:fontFamily="sans-serif" />
+
+                        <RadioButton
+                            android:id="@+id/rbFocusAlways"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Always Play (Continue during calls)"
+                            android:textColor="@color/m3_on_surface"
+                            android:fontFamily="sans-serif" />
+                    </RadioGroup>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchHeadsetDisconnect"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Pause stream on headset disconnection"
+                        android:textColor="@color/m3_on_surface"
+                        android:fontFamily="sans-serif" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnBatteryOpt"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textAllCaps="false"
+                        app:backgroundTint="@color/m3_surface_high"
+                        android:textColor="@color/m3_on_surface"
+                        android:text="Check Battery Optimization"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif" />
+
+                    <!-- Local Adapter IPs Section -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="AVAILABLE ADAPTER IPS:"
+                            android:textColor="@color/m3_on_surface_variant"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            android:fontFamily="sans-serif-medium" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRefreshIps"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Refresh"
+                            android:textAllCaps="false"
+                            android:textColor="@color/m3_primary"
+                            android:fontFamily="sans-serif" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvIpList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@color/m3_surface_low"
+                        android:padding="10dp"
+                        android:text="Scanning interfaces..."
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="12sp"
+                        android:fontFamily="monospace" />
+
+                    <TextView
+                        android:id="@+id/tvSyncRev"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Sync Rev: 1"
+                        android:textColor="@color/m3_on_surface_variant"
+                        android:textSize="11sp"
+                        android:fontFamily="monospace" />
+                </LinearLayout>
+            </LinearLayout>
 
         </LinearLayout>
 

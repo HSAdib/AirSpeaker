@@ -101,10 +101,27 @@ def _is_excluded_iface(name: str, addrs) -> bool:
     return False
 
 
+def _adapter_priority(adapter: Dict[str, Any]) -> tuple:
+    """Rank adapters so UP Wi-Fi, Hotspot, and USB Tethering come first, then Ethernet."""
+    is_up = bool(adapter.get("is_up"))
+    name_l = str(adapter.get("name", "")).lower()
+    ip = str(adapter.get("ip", ""))
+    if any(k in name_l for k in ("wi-fi", "wifi", "wlan", "wireless", "en0", "hotspot")):
+        tier = 0
+    elif any(k in name_l for k in ("local area connection*", "tether", "rndis", "usb", "iphone", "android", "ncm")):
+        tier = 1
+    elif any(k in name_l for k in ("ethernet", "eth", "enp", "eno", "lan")):
+        tier = 2
+    else:
+        tier = 3
+    is_private = ip.startswith(("192.168.", "10.", "172.16.", "172.20."))
+    return (not is_up, tier, not is_private, name_l)
+
+
 def list_real_adapters() -> List[Dict[str, Any]]:
     """
     Enumerate real network adapters (Wi-Fi, Ethernet, USB RNDIS, Mobile Hotspot),
-    excluding virtual/VM/loopback interfaces.
+    excluding virtual/VM/loopback interfaces, ordered by smart connection priority.
 
     Returns list of dicts: {name, ip, netmask, broadcast, is_up}
     """
@@ -145,7 +162,7 @@ def list_real_adapters() -> List[Dict[str, Any]]:
                             "broadcast": bcast,
                             "is_up": is_up,
                         })
-        result.sort(key=lambda a: (not a["is_up"], a["name"]))
+        result.sort(key=_adapter_priority)
     except Exception as exc:
         logger.error("Error enumerating adapters: %s", exc)
 

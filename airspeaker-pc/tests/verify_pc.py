@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.4.0")
+        self.assertEqual(version.APP_VERSION, "1.5.0")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2246,6 +2246,95 @@ class RegressionFixesTest(unittest.TestCase):
             self.assertTrue(info["available"])
             self.assertEqual(info["tag_name"], "v9.9.9")
             self.assertIn("https://github.com/HSAdib/AirSpeaker/releases/tag/v9.9.9", info["html_url"])
+
+    # 10. Zero-friction automation defaults, adapter priority, hidden graph skip & legacy cleanup
+    def test_zero_friction_automation_dark_studio_and_cleanup(self):
+        import collections
+        import queue as _q
+        import socket
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        import config
+        import network
+        import virtual_device
+        import ui
+
+        # A. Virtual speaker routing defaults to True for zero-friction Serve
+        self.assertTrue(config._DEFAULTS.get("use_virtual_speaker"))
+
+        # B. Smart adapter prioritization puts active UP Wi-Fi/Hotspot ahead of Ethernet & DOWN adapters
+        fake_addrs = {
+            "Ethernet": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.50", netmask="255.255.255.0")],
+            "Wi-Fi": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.25", netmask="255.255.255.0")],
+            "Down Adapter": [SimpleNamespace(family=socket.AF_INET, address="10.0.0.2", netmask="255.255.255.0")],
+        }
+        fake_stats = {
+            "Ethernet": SimpleNamespace(isup=True),
+            "Wi-Fi": SimpleNamespace(isup=True),
+            "Down Adapter": SimpleNamespace(isup=False),
+        }
+        with patch.object(network.psutil, "net_if_addrs", return_value=fake_addrs), \
+             patch.object(network.psutil, "net_if_stats", return_value=fake_stats):
+            adapters = network.list_real_adapters()
+            self.assertEqual(adapters[0]["name"], "Wi-Fi")
+            self.assertEqual(adapters[1]["name"], "Ethernet")
+            self.assertEqual(adapters[-1]["name"], "Down Adapter")
+
+        # C. Serve start automatically provisions virtual speaker when missing, then starts on driver_done
+        app = self._make_mock_ui_app()
+        app._ui_queue = _q.Queue()
+        app.use_virtual_speaker_var = MagicMock()
+        app.use_virtual_speaker_var.get.return_value = True
+        app._virt_provisioning_inflight = False
+        app._pending_serve_start_as_party = None
+        app.start_btn = MagicMock()
+        app.party_start_btn = MagicMock()
+        app._run_virtual_provision_bg = MagicMock()
+        app._party_join_receiver = None
+
+        with patch.object(ui, "has_airspeaker_virtual_speaker", return_value=False):
+            ui.AirSpeakerApp._start_streaming(app, as_party=False)
+            self.assertTrue(app._virt_provisioning_inflight)
+            self.assertIs(app._pending_serve_start_as_party, False)
+            app._run_virtual_provision_bg.assert_called_once_with(silent=True)
+
+        app._ui_queue.put(("driver_done", (True, "Provisioned", True)))
+        ui.AirSpeakerApp._process_ui_queue(app)
+        self.assertFalse(app._virt_provisioning_inflight)
+        self.assertIsNone(app._pending_serve_start_as_party)
+        app.root.after.assert_called_once()
+
+        # D. _draw_delay_graph skips hidden tabs' canvases (zero wasted redraws)
+        g_app = MagicMock()
+        g_app._delay_history = collections.deque([10.0], maxlen=60)
+        g_app.delay_header_var = MagicMock()
+        g_app.tab_play = "play_tab"
+        g_app.tab_serve = "serve_tab"
+        g_app.tab_party = "party_tab"
+        g_app._party_view_state = "CHOOSER"
+        g_app.notebook = MagicMock()
+        g_app.notebook.select.return_value = "serve_tab"
+        g_app._delay_canvas = MagicMock()
+        g_app._serve_delay_canvas = MagicMock()
+        g_app._serve_delay_canvas.winfo_width.return_value = 320
+        g_app._serve_delay_canvas.winfo_height.return_value = 56
+        g_app._party_host_delay_canvas = MagicMock()
+        g_app._party_join_delay_canvas = MagicMock()
+        g_app._active_delay_canvas = lambda: ui.AirSpeakerApp._active_delay_canvas(g_app)
+        ui.AirSpeakerApp._draw_delay_graph(g_app, 18.0, 30.0, 40, 0)
+        g_app._serve_delay_canvas.delete.assert_called_once_with("all")
+        g_app._delay_canvas.delete.assert_not_called()
+        g_app._party_host_delay_canvas.delete.assert_not_called()
+        g_app._party_join_delay_canvas.delete.assert_not_called()
+
+        # E. Verify zero legacy phonespeaker/audiorelay/virtual_mic clutter in src/
+        src_dir = _ROOT / "src"
+        for py_file in src_dir.glob("*.py"):
+            content = py_file.read_text(encoding="utf-8").lower()
+            self.assertNotIn("phonespeaker", content, f"Legacy phonespeaker string in {py_file.name}")
+            self.assertNotIn("audiorelay", content, f"Legacy audiorelay string in {py_file.name}")
+            self.assertNotIn("airspeaker_virtual_mic_name", content, f"Removed virtual mic constant in {py_file.name}")
+        self.assertTrue(callable(virtual_device.wait_for_virtual_endpoint))
 
 
 def main() -> None:

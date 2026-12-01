@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.0] - 2026-12-02
+
+### Added
+- **Zero-Friction Virtual Speaker Automation (`airspeaker-pc`)**: Starting **Serve** automatically checks for the OS virtual playback sink (`AirSpeaker Virtual Speaker` / `CABLE Input` on Windows, `AirSpeaker_Sink` on Linux, `BlackHole 2ch` on macOS), silently installs/provisions it if missing, activates virtual output routing automatically (`use_virtual_speaker` enabled by default), and reliably restores the physical output device on stop or exit.
+- **Smart Network & Device Defaults (`airspeaker-pc`)**: Automatically ranks and selects active UP adapters (Wi-Fi / Hotspot / USB Tethering first, then UP Ethernet) and default playback/loopback devices.
+- **Unified Dark Studio UI Redesign (Desktop, Android, iOS)**: Clean flat-card dark studio theme (`#0F131A` background, `#171C26` cards, `#262F3F` 1px borders, `#5B9CF6` accent, `#3DD68C` live state, `#F26D6D` alert/stop), streamlined pill tab bar and single-line status header, uncluttered Party Chooser / Host (side-by-side IP+QR & 1-click Kick) / Join (Active Hosts cards & collapsible Extend Party repeater), and a collapsible **Advanced** section in Settings.
+
+### Changed
+- **Codebase Cleanup & Dead Code Removal**: Removed leftover microphone-streaming UI/routing remnants, legacy `PhoneSpeaker` string references, unused helper methods/scripts, and stale build/dump artifacts while keeping UDP ports `5004` and `5005` wire-compatible.
+
 ## [1.4.0] - 2026-12-01
 ### Fixed
 - **Android Native C++ Audio Restoration (`native_audio.h`, `native_audio.cpp`, `jitter_buffer.cpp`)**:

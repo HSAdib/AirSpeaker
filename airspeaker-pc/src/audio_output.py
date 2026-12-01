@@ -673,7 +673,7 @@ class AudioReceiver:
         logger.info("AudioReceiver stopped")
 
     def _rx_loop(self) -> None:
-        """Dedicated non-blocking UDP socket receiver so zero mic packets are dropped."""
+        """Dedicated non-blocking UDP socket receiver so zero audio packets are dropped."""
         while self._running:
             try:
                 data, addr = self._sock.recvfrom(4096)
@@ -893,7 +893,7 @@ class AudioReceiver:
                     logger.debug("AudioReceiver reopen failed: %s", reopen_exc)
 
     def _play_loop(self) -> None:
-        """Dedicated audio playback thread consuming decoded mic frames smoothly."""
+        """Dedicated audio playback thread consuming decoded audio frames smoothly."""
         while self._running:
             try:
                 min_packets, max_packets = self._compute_buffer_packet_bounds()

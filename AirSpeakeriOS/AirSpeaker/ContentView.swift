@@ -2,8 +2,7 @@
 //  ContentView.swift
 //  AirSpeaker
 //
-//  AirSpeaker Studio Monospace UI for iOS.
-//  100% unified with Android (activity_main.xml & MainActivity.kt) and PC Studio.
+//  Unified Dark Studio SwiftUI Interface for iOS.
 //
 
 import AVKit
@@ -13,8 +12,8 @@ import UIKit
 struct AudioRoutePickerView: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
-        picker.activeTintColor = UIColor(red: 0.482, green: 0.863, blue: 0.659, alpha: 1.0)
-        picker.tintColor = UIColor(red: 0.659, green: 0.780, blue: 0.980, alpha: 1.0)
+        picker.activeTintColor = UIColor(red: 0.239, green: 0.839, blue: 0.549, alpha: 1.0)
+        picker.tintColor = UIColor(red: 0.357, green: 0.612, blue: 0.965, alpha: 1.0)
         picker.prioritizesVideoDevices = false
         return picker
     }
@@ -44,23 +43,45 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 
 private enum M3 {
-    static let bg = Color(red: 0.063, green: 0.075, blue: 0.094)               // #101318
-    static let surfaceLow = Color(red: 0.090, green: 0.106, blue: 0.133)       // #171B22
-    static let surface = Color(red: 0.114, green: 0.133, blue: 0.169)          // #1D222B
-    static let surfaceHigh = Color(red: 0.149, green: 0.176, blue: 0.224)      // #262D39
-    static let outline = Color(red: 0.173, green: 0.200, blue: 0.251)          // #2C3340
-    static let primary = Color(red: 0.659, green: 0.780, blue: 0.980)          // #A8C7FA
-    static let primaryContainer = Color(red: 0.031, green: 0.259, blue: 0.627) // #0842A0
-    static let onPrimaryContainer = Color(red: 0.827, green: 0.890, blue: 0.992)
-    static let secondaryContainer = Color(red: 0.169, green: 0.204, blue: 0.271)
-    static let onSecondaryContainer = Color(red: 0.855, green: 0.886, blue: 0.976)
-    static let tertiary = Color(red: 0.482, green: 0.863, blue: 0.659)         // #7BDCA8
-    static let tertiaryContainer = Color(red: 0.051, green: 0.275, blue: 0.184)
-    static let onTertiaryContainer = Color(red: 0.651, green: 0.957, blue: 0.773) // #A6F4C5
-    static let errorContainer = Color(red: 0.576, green: 0.000, blue: 0.039)   // #93000A
-    static let onErrorContainer = Color(red: 1.000, green: 0.855, blue: 0.839) // #FFDAD6
-    static let onSurface = Color(red: 0.890, green: 0.902, blue: 0.933)        // #E3E6EE
-    static let onSurfaceVariant = Color(red: 0.608, green: 0.639, blue: 0.706) // #9BA3B4
+    static let bg = Color(red: 0.059, green: 0.075, blue: 0.102)               // #0F131A
+    static let surfaceLow = Color(red: 0.078, green: 0.098, blue: 0.133)       // #141922
+    static let surface = Color(red: 0.090, green: 0.110, blue: 0.149)          // #171C26
+    static let surfaceHigh = Color(red: 0.118, green: 0.145, blue: 0.200)      // #1E2533
+    static let outline = Color(red: 0.149, green: 0.184, blue: 0.247)          // #262F3F
+    static let primary = Color(red: 0.357, green: 0.612, blue: 0.965)          // #5B9CF6
+    static let onPrimary = Color(red: 0.043, green: 0.067, blue: 0.102)        // #0B111A
+    static let primaryContainer = Color(red: 0.106, green: 0.200, blue: 0.345) // #1B3358
+    static let onPrimaryContainer = Color(red: 0.863, green: 0.918, blue: 1.0) // #DCEAFF
+    static let secondaryContainer = Color(red: 0.118, green: 0.145, blue: 0.200)
+    static let onSecondaryContainer = Color(red: 0.933, green: 0.949, blue: 0.973)
+    static let tertiary = Color(red: 0.239, green: 0.839, blue: 0.549)         // #3DD68C
+    static let tertiaryContainer = Color(red: 0.071, green: 0.220, blue: 0.157)// #123828
+    static let onTertiaryContainer = Color(red: 0.612, green: 0.941, blue: 0.769)// #9CF0C4
+    static let errorRed = Color(red: 0.949, green: 0.427, blue: 0.427)         // #F26D6D
+    static let errorContainer = Color(red: 0.243, green: 0.106, blue: 0.125)   // #3E1B20
+    static let onErrorContainer = Color(red: 0.949, green: 0.427, blue: 0.427) // #F26D6D
+    static let warning = Color(red: 0.961, green: 0.722, blue: 0.286)          // #F5B849
+    static let onSurface = Color(red: 0.933, green: 0.949, blue: 0.973)        // #EEF2F8
+    static let onSurfaceVariant = Color(red: 0.557, green: 0.608, blue: 0.690) // #8E9BB0
+}
+
+private struct DarkStudioCard<Content: View>: View {
+    let padding: CGFloat
+    let content: Content
+
+    init(padding: CGFloat = 14, @ViewBuilder content: () -> Content) {
+        self.padding = padding
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(padding)
+            .background(M3.surface)
+            .cornerRadius(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(M3.outline, lineWidth: 1))
+    }
 }
 
 public struct ContentView: View {
@@ -75,54 +96,57 @@ public struct ContentView: View {
             M3.bg.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // Top Studio Header
-                VStack(spacing: 4) {
-                    HStack(alignment: .center) {
-                        Text("AirSpeaker")
-                            .font(.system(size: 18, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
+                // Dark Studio Header + Single-Line Connection Status Pill
+                HStack(spacing: 10) {
+                    Text("AirSpeaker")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(M3.onSurface)
 
-                        Spacer()
+                    Spacer()
 
-                        Text("REV: \(engine.localSyncRev)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(Color(white: 0.55))
-
-                        Button(action: {
-                            showHelpModal = true
-                        }) {
-                            Text("?")
-                                .font(.system(size: 14, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
-                                .frame(width: 38, height: 32)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 20)
-                                        .stroke(M3.tertiary, lineWidth: 1)
-                                )
+                    let isLive = engine.isAudioPlaying || engine.isInternalAudioServing
+                    let statusText: String = {
+                        if engine.isAudioPlaying && engine.isInternalAudioServing {
+                            return "Play Live • Serve Live"
+                        } else if engine.isAudioPlaying {
+                            return "Play Live (:\(engine.localListenPort))"
+                        } else if engine.isInternalAudioServing {
+                            return "Serving Audio (:\(engine.targetServerPort))"
+                        } else {
+                            return "Ready • Port \(engine.localListenPort)"
                         }
-                    }
+                    }()
 
-                    HStack {
-                        let statusText: String = {
-                            if engine.isAudioPlaying && engine.isInternalAudioServing {
-                                return "ACTIVE: PLAYER: ON (\(engine.localListenPort)) | SERVE: ON (\(engine.targetServerPort))"
-                            } else if engine.isAudioPlaying {
-                                return "ACTIVE: SPEAKER PLAYER (PORT \(engine.localListenPort))"
-                            } else if engine.isInternalAudioServing {
-                                return "ACTIVE: AUDIO SERVER (PORT \(engine.targetServerPort))"
-                            } else {
-                                return "STATUS: STOPPED"
-                            }
-                        }()
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(isLive ? M3.tertiary : M3.onSurfaceVariant)
+                            .frame(width: 7, height: 7)
                         Text(statusText)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(engine.isAudioPlaying || engine.isInternalAudioServing ? M3.tertiary : Color(white: 0.55))
-                        Spacer()
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(isLive ? M3.onSurface : M3.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(M3.surface)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(M3.outline, lineWidth: 1))
+
+                    Button(action: {
+                        showHelpModal = true
+                    }) {
+                        Text("?")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(M3.onSurfaceVariant)
+                            .frame(width: 32, height: 32)
+                            .background(M3.surface)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(M3.outline, lineWidth: 1))
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
 
                 // Top Update Available Banner
                 if engine.showUpdateBanner {
@@ -133,17 +157,17 @@ public struct ContentView: View {
                                 .foregroundColor(Color(red: 0.0, green: 0.95, blue: 0.95))
                             Spacer()
                             if !engine.isDownloadingUpdate && engine.downloadedUpdateFileUrl == nil {
-                                Button("[ DOWNLOAD ]") {
+                                Button("Download") {
                                     engine.startUpdateDownload()
                                 }
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(M3.tertiary)
                             }
-                            Button("[ ✕ ]") {
+                            Button("Skip") {
                                 engine.dismissUpdateBanner(skip: true)
                             }
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(white: 0.6))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(M3.onSurfaceVariant)
                         }
 
                         if engine.isDownloadingUpdate {
@@ -154,11 +178,11 @@ public struct ContentView: View {
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(M3.primary)
                                 Spacer()
-                                Button("[ CANCEL ]") {
+                                Button("Cancel") {
                                     engine.cancelUpdateDownload()
                                 }
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.3, blue: 0.3))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(M3.errorRed)
                             }
                         } else if let fileUrl = engine.downloadedUpdateFileUrl {
                             VStack(alignment: .leading, spacing: 6) {
@@ -252,7 +276,7 @@ public struct ContentView: View {
     }
 }
 
-// MARK: - Monospace Outlined Tab Button
+// MARK: - Segmented Pill Tab Button
 struct StudioTabButton: View {
     let title: String
     let isSelected: Bool
@@ -261,10 +285,10 @@ struct StudioTabButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(isSelected ? M3.onPrimaryContainer : M3.onSurfaceVariant)
-                .frame(maxWidth: .infinity, minHeight: 38)
-                .background(isSelected ? M3.primaryContainer : Color.clear)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(isSelected ? M3.onPrimary : M3.onSurfaceVariant)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(isSelected ? M3.primary : Color.clear)
                 .clipShape(Capsule())
         }
     }
@@ -292,133 +316,96 @@ struct PlayerStudioTab: View {
     @ObservedObject var engine: AirSpeakerEngine
     @State private var pcIpInput: String = ""
     @State private var pcPortInput: String = ""
-    @State private var phoneListenPortInput: String = ""
     @State private var showEQSheet: Bool = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                // Connections Card (#1A2630)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            let isConn = (engine.selectedServerIp != nil && !engine.selectedServerIp!.isEmpty)
-                            let hostDisplay = isConn ? "\(engine.connectedServerName) (\(engine.selectedServerIp!):\(engine.targetServerPort))" : "Not connected — select a server below"
-                            Text(isConn ? "💻 Connected to: \(hostDisplay)" : "💻 \(hostDisplay)")
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                .foregroundColor(isConn ? M3.primary : M3.onSurfaceVariant)
+                // Connections Card
+                DarkStudioCard(padding: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                let isConn = (engine.selectedServerIp != nil && !engine.selectedServerIp!.isEmpty)
+                                let hostDisplay = isConn ? "\(engine.connectedServerName) (\(engine.selectedServerIp!):\(engine.targetServerPort))" : "Not connected — select a sender"
+                                Text(isConn ? "Connected: \(hostDisplay)" : hostDisplay)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(isConn ? M3.onSurface : M3.onSurfaceVariant)
 
-                            HStack(spacing: 6) {
-                                Text("📱 This Phone: \(engine.currentLocalIp):\(engine.localListenPort)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(Color(red: 0.60, green: 0.73, blue: 0.80))
+                                HStack(spacing: 8) {
+                                    Text("This iPhone: \(engine.currentLocalIp):\(engine.localListenPort)")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(M3.onSurfaceVariant)
 
-                                Button(action: {
-                                    UIPasteboard.general.string = "\(engine.currentLocalIp):\(engine.localListenPort)"
-                                }) {
-                                    Text("COPY")
-                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                        .foregroundColor(M3.primary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(M3.primary, lineWidth: 1))
+                                    Button(action: {
+                                        UIPasteboard.general.string = "\(engine.currentLocalIp):\(engine.localListenPort)"
+                                    }) {
+                                        Text("Copy IP")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(M3.primary)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(M3.surfaceHigh)
+                                            .cornerRadius(8)
+                                    }
                                 }
                             }
-                        }
-                        Spacer()
-                        StudioEQCornerButton(enabled: engine.playEQ.enabled) {
-                            showEQSheet = true
-                        }
-                        .sheet(isPresented: $showEQSheet) {
-                            StudioEqualizerSheetView(title: "PLAYER EQUALIZER", config: $engine.playEQ, engine: engine)
-                        }
-                    }
-
-                    // Editable Phone Listen Port Row
-                    HStack(spacing: 6) {
-                        Text("LISTEN PORT:")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(red: 0.60, green: 0.73, blue: 0.80))
-
-                        TextField("\(engine.localListenPort)", text: $phoneListenPortInput)
-                            .font(.system(size: 11, design: .monospaced))
-                            .keyboardType(.numberPad)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .frame(width: 70)
-                            .background(M3.surfaceHigh)
-                            .foregroundColor(.white)
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        Button(action: {
-                            if let p = UInt16(phoneListenPortInput.trimmingCharacters(in: .whitespacesAndNewlines)), p >= 1024 {
-                                phoneListenPortInput = "\(p)"
-                                engine.applyLocalListenPort(p)
-                            } else {
-                                phoneListenPortInput = "\(engine.localListenPort)"
+                            Spacer()
+                            StudioEQCornerButton(enabled: engine.playEQ.enabled) {
+                                showEQSheet = true
                             }
-                        }) {
-                            Text("APPLY")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
+                            .sheet(isPresented: $showEQSheet) {
+                                StudioEqualizerSheetView(title: "Play Equalizer", config: $engine.playEQ, engine: engine)
+                            }
+                        }
+
+                        // Target PC IP Row
+                        HStack(spacing: 8) {
+                            TextField(engine.connectedServerIp.isEmpty ? "Direct sender IP (optional)" : engine.connectedServerIp, text: $pcIpInput)
+                                .font(.system(size: 12, design: .monospaced))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(M3.surfaceHigh)
+                                .foregroundColor(M3.onSurface)
+                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(M3.outline, lineWidth: 1))
+
+                            TextField("\(engine.targetServerPort)", text: $pcPortInput)
+                                .font(.system(size: 12, design: .monospaced))
+                                .keyboardType(.numberPad)
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(M3.primary, lineWidth: 1))
+                                .padding(.vertical, 8)
+                                .frame(width: 64)
+                                .background(M3.surfaceHigh)
+                                .foregroundColor(M3.onSurface)
+                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(M3.outline, lineWidth: 1))
+
+                            Button(action: {
+                                let trimmed = pcIpInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if let portVal = UInt16(pcPortInput.trimmingCharacters(in: .whitespacesAndNewlines)), portVal >= 1024 {
+                                    pcPortInput = "\(portVal)"
+                                    engine.applyTargetServerPort(portVal)
+                                } else if !pcPortInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    pcPortInput = "\(engine.targetServerPort)"
+                                }
+                                if !trimmed.isEmpty {
+                                    engine.selectServer(ip: trimmed, manual: true)
+                                } else {
+                                    engine.clearSelectedServer()
+                                }
+                            }) {
+                                Text("Connect")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(M3.onPrimaryContainer)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(M3.primaryContainer)
+                                    .cornerRadius(10)
+                            }
                         }
                     }
-                    .padding(.top, 2)
-
-                    // Target PC IP and Port Row
-                    HStack(spacing: 6) {
-                        Text("PC IP:")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(M3.primary)
-
-                        TextField(engine.connectedServerIp.isEmpty ? "Manual Server IP (optional)" : engine.connectedServerIp, text: $pcIpInput)
-                            .font(.system(size: 12, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(M3.surfaceHigh)
-                            .foregroundColor(.white)
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        TextField("\(engine.targetServerPort)", text: $pcPortInput)
-                            .font(.system(size: 11, design: .monospaced))
-                            .keyboardType(.numberPad)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 6)
-                            .frame(width: 60)
-                            .background(M3.surfaceHigh)
-                            .foregroundColor(.white)
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        Button(action: {
-                            let trimmed = pcIpInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if let portVal = UInt16(pcPortInput.trimmingCharacters(in: .whitespacesAndNewlines)), portVal >= 1024 {
-                                pcPortInput = "\(portVal)"
-                                engine.applyTargetServerPort(portVal)
-                            } else if !pcPortInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                pcPortInput = "\(engine.targetServerPort)"
-                            }
-                            if !trimmed.isEmpty {
-                                engine.selectServer(ip: trimmed, manual: true)
-                            } else {
-                                engine.clearSelectedServer()
-                            }
-                        }) {
-                            Text("SET IP")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.primary, lineWidth: 1))
-                        }
-                    }
-                    .padding(.top, 4)
                 }
-                .padding(10)
-                .background(M3.surface)
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
 
                 // Multi-User Discovered Server Picker Card
                 ServerPickerCardView(engine: engine)
@@ -436,12 +423,12 @@ struct PlayerStudioTab: View {
                         engine.startSpeakerPlayer(manualHost: manual)
                     }
                 }) {
-                    Text(engine.isAudioPlaying ? "[ ■ STOP SPEAKER PLAYER (PORT \(engine.localListenPort)) ]" : "[ ▶ START SPEAKER PLAYER (PORT \(engine.localListenPort)) ]")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(engine.isAudioPlaying ? Color(red: 1.0, green: 0.27, blue: 0.27) : M3.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(engine.isAudioPlaying ? Color(red: 0.20, green: 0.0, blue: 0.0) : Color(red: 0.0, green: 0.13, blue: 0.0))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(engine.isAudioPlaying ? Color(red: 1.0, green: 0.27, blue: 0.27) : M3.tertiary, lineWidth: 2))
+                    Text(engine.isAudioPlaying ? "Stop Audio Player" : "Start Audio Player")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(engine.isAudioPlaying ? M3.errorRed : M3.tertiary)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(engine.isAudioPlaying ? M3.errorContainer : M3.tertiaryContainer)
+                        .cornerRadius(16)
                 }
 
                 // Sound Mode
@@ -675,12 +662,12 @@ struct ServeStudioTab: View {
                     let target = targetIpInput.trimmingCharacters(in: .whitespacesAndNewlines)
                     engine.toggleServingInternalAudio(targetIp: target)
                 }) {
-                    Text(engine.isInternalAudioServing ? "[ ■ STOP IN-APP AUDIO CAPTURE ]" : "[ 📡 START IN-APP AUDIO CAPTURE (PORT \(engine.targetServerPort)) ]")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(engine.isInternalAudioServing ? Color(red: 1.0, green: 0.27, blue: 0.27) : M3.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(engine.isInternalAudioServing ? Color(red: 0.20, green: 0.0, blue: 0.0) : Color(red: 0.0, green: 0.13, blue: 0.0))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(engine.isInternalAudioServing ? Color(red: 1.0, green: 0.27, blue: 0.27) : M3.tertiary, lineWidth: 2))
+                    Text(engine.isInternalAudioServing ? "Stop In-App Audio Capture" : "Start In-App Audio Capture")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(engine.isInternalAudioServing ? M3.errorRed : M3.tertiary)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(engine.isInternalAudioServing ? M3.errorContainer : M3.tertiaryContainer)
+                        .cornerRadius(16)
                 }
 
                 // Sound Mode Chips
@@ -812,88 +799,88 @@ struct PartyStudioTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if engine.partyScreen == "CHOOSER" {
-                    VStack(alignment: .center, spacing: 12) {
-                        Text("🎉 PARTY MODE — MULTI-DEVICE WIRELESS AUDIO")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(M3.primary)
-                            .multilineTextAlignment(.center)
+                    // STEP 1: CHOOSER (2 Clean Elevated Cards)
+                    VStack(spacing: 14) {
+                        VStack(spacing: 4) {
+                            Text("Party Mode")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(M3.onSurface)
+                            Text("Stream synced multi-device audio over Wi-Fi or Hotspot.")
+                                .font(.system(size: 12))
+                                .foregroundColor(M3.onSurfaceVariant)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.top, 6)
 
-                        Text("Independent from Normal 1-to-1 Mode.\nChoose how you want to use Party Mode:")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(Color(white: 0.55))
-                            .multilineTextAlignment(.center)
-
-                        Button(action: {
-                            engine.hostParty()
-                        }) {
-                            VStack(spacing: 4) {
-                                Text("[ 👑 HOST A PARTY ]")
-                                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                    .foregroundColor(M3.tertiary)
-                                Text("Create Host IP & QR Code to Broadcast Sound")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(Color(white: 0.7))
+                        DarkStudioCard(padding: 16) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Host a Party")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(M3.onSurface)
+                                Text("Broadcast audio to multiple devices with a scannable QR code and live joiner control.")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(M3.onSurfaceVariant)
+                                Button(action: { engine.hostParty() }) {
+                                    Text("Host a Party")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(M3.tertiary)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(M3.tertiaryContainer)
+                                        .cornerRadius(12)
+                                }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                            .background(Color(red: 0.0, green: 0.13, blue: 0.0))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(M3.tertiary, lineWidth: 1.5))
                         }
 
-                        Button(action: {
-                            engine.partyScreen = "JOIN"
-                        }) {
-                            VStack(spacing: 4) {
-                                Text("[ 🎧 JOIN A PARTY ]")
-                                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                    .foregroundColor(M3.primary)
-                                Text("Scan QR or Join from Discovered Party Hosts")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(Color(white: 0.7))
+                        DarkStudioCard(padding: 16) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Join a Party")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(M3.onSurface)
+                                Text("Listen to a nearby host by scanning a QR code or selecting an active host.")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(M3.onSurfaceVariant)
+                                Button(action: { engine.partyScreen = "JOIN" }) {
+                                    Text("Join a Party")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(M3.onPrimaryContainer)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(M3.primaryContainer)
+                                        .cornerRadius(12)
+                                }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                            .background(Color(red: 0.0, green: 0.09, blue: 0.13))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(M3.primary, lineWidth: 1.5))
                         }
                     }
-                    .padding(14)
-                    .background(Color(red: 0.04, green: 0.05, blue: 0.08))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
 
                 } else if engine.partyScreen == "HOST" {
+                    // STEP 2A: HOST VIEW
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Button(action: {
-                                engine.leaveParty()
-                            }) {
-                                Text("[ ← BACK ]")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.4), lineWidth: 1))
+                            Button(action: { engine.leaveParty() }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chevron.left")
+                                    Text("Back")
+                                }
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(M3.onSurfaceVariant)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(M3.surface)
+                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(M3.outline, lineWidth: 1))
                             }
                             Spacer()
-                            Text("👑 HOST MODE")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.0))
+                            Text("Host Party")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(M3.onSurface)
                             Spacer()
                             StudioEQCornerButton(enabled: engine.partyHostEQ.enabled) {
                                 showHostEQSheet = true
                             }
                             .sheet(isPresented: $showHostEQSheet) {
-                                StudioEqualizerSheetView(title: "PARTY HOST EQUALIZER", config: $engine.partyHostEQ, engine: engine)
+                                StudioEqualizerSheetView(title: "Party Host Equalizer", config: $engine.partyHostEQ, engine: engine)
                             }
                         }
 
-                        // Broadcast Mode Toggle
-                        Toggle(isOn: $engine.partyBroadcastInternal) {
-                            Text("Broadcast this iPhone's audio (ReplayKit)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.white)
-                        }
-                        .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-
-                        // Primary Broadcast Button
                         Button(action: {
                             if engine.isPartyHostBroadcasting {
                                 engine.stopPartyHostBroadcast()
@@ -901,386 +888,348 @@ struct PartyStudioTab: View {
                                 engine.startPartyHostBroadcast()
                             }
                         }) {
-                            Text(engine.isPartyHostBroadcasting ? "[ ■ STOP PARTY BROADCAST (HOST) ]" : "[ 👑 START PARTY BROADCAST (HOST) ]")
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                .foregroundColor(engine.isPartyHostBroadcasting ? Color(red: 1.0, green: 0.27, blue: 0.27) : M3.tertiary)
-                                .frame(maxWidth: .infinity, minHeight: 46)
-                                .background(engine.isPartyHostBroadcasting ? Color(red: 0.20, green: 0.0, blue: 0.0) : Color(red: 0.0, green: 0.17, blue: 0.0))
-                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(engine.isPartyHostBroadcasting ? Color(red: 1.0, green: 0.27, blue: 0.27) : M3.tertiary, lineWidth: 1.5))
+                            Text(engine.isPartyHostBroadcasting ? "Stop Party Broadcast" : "Start Party Broadcast")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(engine.isPartyHostBroadcasting ? M3.errorRed : M3.tertiary)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(engine.isPartyHostBroadcasting ? M3.errorContainer : M3.tertiaryContainer)
+                                .cornerRadius(14)
                         }
 
-                        Text(engine.isPartyHostBroadcasting ? "PARTY STATUS: BROADCASTING (\(engine.partyMembers.count) joiner(s) active)" : "PARTY STATUS: STANDBY — Tap Start Party Broadcast")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(engine.isPartyHostBroadcasting ? M3.tertiary : Color(white: 0.55))
-
-                        // Host QR & IP Card
+                        // Compact Side-by-Side Host IP + Scannable QR Code Card
                         let hostQrUri = engine.makePartyQrUri(isExtended: false)
-                        VStack(spacing: 6) {
-                            Text("👑 HOST IP: \(engine.localIpAddress)")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.0))
-
-                            if let qrImg = QRCodeHelper.generateQRCode(from: hostQrUri) {
-                                Image(uiImage: qrImg)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 160, height: 160)
-                                    .background(Color.white)
-                                    .padding(4)
-                            }
-
-                            HStack(spacing: 12) {
-                                Button("↻ REFRESH HOST IP & QR") {
-                                    engine.broadcastBeacon()
-                                }
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
-
-                                Button("📋 COPY LINK") {
-                                    UIPasteboard.general.string = hostQrUri
-                                }
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.0))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(10)
-                        .background(M3.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        // Stream Quality & Host Controls Card (Host Broadcast - Locked to PCM16)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("STREAM QUALITY (HOST BROADCAST):")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.0))
-
-                            Text("Audio Codec: PCM16 (Uncompressed)")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
-                                .frame(maxWidth: .infinity, minHeight: 32)
-                                .background(Color(red: 0.06, green: 0.13, blue: 0.06))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.tertiary, lineWidth: 1))
-
-                            Text("Note: Party broadcast operates in relay or internal ReplayKit mode (stream PC audio to this device to feed the party, or broadcast local audio).")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundColor(Color(white: 0.6))
-
-                            TargetBufferControlSection(engine: engine)
-                        }
-                        .padding(10)
-                        .background(Color(red: 0.05, green: 0.05, blue: 0.07))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        // Connected Members Card
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("👑 CONNECTED JOINERS (\(engine.partyMembers.count) active):")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
-
-                            if engine.partyMembers.isEmpty {
-                                Text("No phones joined yet. Friends can scan the QR code to connect.")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(Color(white: 0.5))
-                                    .padding(.vertical, 4)
-                            } else {
-                                ForEach(engine.partyMembers) { member in
-                                    HStack {
-                                        Text("\(member.name) — \(member.ip)")
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundColor(.white)
-                                        Spacer()
-                                        Button("KICK") {
-                                            engine.kickMember(ip: member.ip)
-                                        }
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .foregroundColor(Color(red: 1.0, green: 0.27, blue: 0.27))
+                        DarkStudioCard(padding: 12) {
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("HOST ADDRESS")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(M3.primary)
+                                    Text(engine.localIpAddress)
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                        .foregroundColor(M3.tertiary)
                                         .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
+                                        .background(M3.surfaceLow)
+                                        .cornerRadius(8)
+                                    Text("Tap QR to copy join link")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(M3.onSurfaceVariant)
+                                    Button("↻ Refresh IP") {
+                                        engine.broadcastBeacon()
+                                    }
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(M3.primary)
+                                }
+                                Spacer()
+                                if let qrImg = QRCodeHelper.generateQRCode(from: hostQrUri) {
+                                    Button(action: {
+                                        UIPasteboard.general.string = hostQrUri
+                                    }) {
+                                        Image(uiImage: qrImg)
+                                            .interpolation(.none)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 108, height: 108)
+                                            .padding(4)
+                                            .background(Color.white)
+                                            .cornerRadius(8)
+                                    }
+                                }
+                            }
+                        }
+
+                        DarkStudioCard(padding: 12) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Toggle(isOn: $engine.partyBroadcastInternal) {
+                                    Text("Broadcast this iPhone's audio (ReplayKit)")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(M3.onSurface)
+                                }
+                                .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+
+                                Text("Codec: Lossless PCM16 (48 kHz Stereo)")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(M3.tertiary)
+
+                                TargetBufferControlSection(engine: engine)
+                            }
+                        }
+
+                        // Connected Joiners List with 1-Click Kick
+                        DarkStudioCard(padding: 12) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("CONNECTED JOINERS (\(engine.partyMembers.count))")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(M3.primary)
+                                    Spacer()
+                                    if !engine.partyMembers.isEmpty {
+                                        Button("Clear All") {
+                                            engine.clearPartyPeers()
+                                        }
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(M3.errorRed)
+                                    }
+                                }
+
+                                if engine.partyMembers.isEmpty {
+                                    Text("No connected joiners yet")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(M3.onSurfaceVariant)
                                         .padding(.vertical, 4)
-                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 1.0, green: 0.27, blue: 0.27), lineWidth: 1))
+                                } else {
+                                    ForEach(engine.partyMembers) { member in
+                                        HStack {
+                                            Text("\(member.name) • \(member.ip)")
+                                                .font(.system(size: 12, design: .monospaced))
+                                                .foregroundColor(M3.onSurface)
+                                            Spacer()
+                                            Button("Kick") {
+                                                engine.kickMember(ip: member.ip)
+                                            }
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(M3.errorRed)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(M3.errorContainer)
+                                            .cornerRadius(8)
+                                        }
+                                        .padding(8)
+                                        .background(M3.surfaceLow)
+                                        .cornerRadius(10)
                                     }
-                                    .padding(6)
-                                    .background(Color(red: 0.07, green: 0.07, blue: 0.07))
-                                    .cornerRadius(3)
+                                }
+
+                                HStack(spacing: 8) {
+                                    TextField("Add peer IP", text: $manualPeerInput)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .padding(8)
+                                        .background(M3.surfaceHigh)
+                                        .foregroundColor(M3.onSurface)
+                                        .cornerRadius(10)
+                                    Button("Add") {
+                                        if !manualPeerInput.isEmpty {
+                                            engine.addManualPeer(ip: manualPeerInput)
+                                            manualPeerInput = ""
+                                        }
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(M3.primary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(M3.primaryContainer)
+                                    .cornerRadius(10)
                                 }
                             }
-
-                            // Compact Manual Add Peer
-                            HStack(spacing: 6) {
-                                TextField("Peer IP (e.g. 192.168.1.55)", text: $manualPeerInput)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .padding(6)
-                                    .background(Color(red: 0.07, green: 0.07, blue: 0.07))
-                                    .foregroundColor(.white)
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-
-                                Button("+ ADD IP") {
-                                    if !manualPeerInput.isEmpty {
-                                        engine.addManualPeer(ip: manualPeerInput)
-                                        manualPeerInput = ""
-                                    }
-                                }
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.primary, lineWidth: 1))
-
-                                Button("CLEAR") {
-                                    engine.clearPartyPeers()
-                                }
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(red: 1.0, green: 0.27, blue: 0.27))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 1.0, green: 0.27, blue: 0.27), lineWidth: 1))
-                            }
-                            .padding(.top, 4)
                         }
-                        .padding(10)
-                        .background(M3.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("PARTY HOST LIVE DELAY GRAPH:")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(.white)
-
-                            LiveDelayGraphView(
-                                history: engine.delayHistory,
-                                targetMs: Double(engine.bufferTargetMs),
-                                currentBufMs: engine.latencyMs
-                            )
-                        }
+                        LiveDelayGraphView(
+                            history: engine.delayHistory,
+                            targetMs: Double(engine.bufferTargetMs),
+                            currentBufMs: engine.latencyMs
+                        )
                     }
 
                 } else if engine.partyScreen == "JOIN" {
+                    // STEP 2B: JOIN VIEW
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Button(action: {
-                                engine.leaveParty()
-                            }) {
-                                Text("[ ← BACK ]")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.4), lineWidth: 1))
+                            Button(action: { engine.leaveParty() }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chevron.left")
+                                    Text("Back")
+                                }
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(M3.onSurfaceVariant)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(M3.surface)
+                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(M3.outline, lineWidth: 1))
                             }
                             Spacer()
-                            Button("↻ SCAN") {
-                                engine.sendPartyDiscoverProbe()
-                            }
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(M3.primary)
-
+                            Text("Join Party")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(M3.onSurface)
+                            Spacer()
                             StudioEQCornerButton(enabled: engine.partyJoinEQ.enabled) {
                                 showJoinEQSheet = true
                             }
                             .sheet(isPresented: $showJoinEQSheet) {
-                                StudioEqualizerSheetView(title: "PARTY JOIN EQUALIZER", config: $engine.partyJoinEQ, engine: engine)
+                                StudioEqualizerSheetView(title: "Party Join Equalizer", config: $engine.partyJoinEQ, engine: engine)
                             }
                         }
 
-                        // Prominent QR Camera Scan Button
-                        Button(action: {
-                            showScanner = true
-                        }) {
+                        // One-Tap Scan QR Code Button
+                        Button(action: { showScanner = true }) {
                             HStack(spacing: 8) {
                                 Image(systemName: "qrcode.viewfinder")
-                                    .font(.system(size: 18, weight: .bold))
-                                Text("[ 📷 SCAN PARTY QR CODE ]")
-                                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text("Scan QR Code")
+                                    .font(.system(size: 14, weight: .bold))
                             }
-                            .foregroundColor(M3.primary)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(Color(red: 0.0, green: 0.12, blue: 0.16))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(M3.primary, lineWidth: 1.5))
+                            .foregroundColor(M3.onPrimaryContainer)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(M3.primaryContainer)
+                            .cornerRadius(14)
                         }
 
-                        // Discovered Hosts List
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("DISCOVERED PARTY HOSTS (\(engine.discoveredPartyHosts.count)):")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
-
-                            if engine.discoveredPartyHosts.isEmpty {
-                                VStack(spacing: 4) {
-                                    Text("Scanning local network for active Party Hosts...")
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(Color(white: 0.6))
-                                    Text("Ask the host to start broadcast, or tap Scan QR Code above.")
-                                        .font(.system(size: 9, design: .monospaced))
-                                        .foregroundColor(Color(white: 0.4))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .background(Color(red: 0.06, green: 0.06, blue: 0.08))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.15), lineWidth: 1))
-                            } else {
-                                ForEach(engine.discoveredPartyHosts) { host in
-                                    Button(action: {
-                                        engine.joinParty(hostIp: host.ip, port: host.port)
-                                    }) {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("👑 \(host.name)")
-                                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                                    .foregroundColor(host.isExtended ? Color(red: 1.0, green: 0.85, blue: 0.0) : M3.tertiary)
-                                                Text("\(host.ip):\(host.port)\(host.isExtended ? " (Repeater)" : "")")
-                                                    .font(.system(size: 10, design: .monospaced))
-                                                    .foregroundColor(Color(white: 0.6))
-                                            }
-                                            Spacer()
-                                            Text("[ TAP TO JOIN ]")
-                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                                .foregroundColor(M3.primary)
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 4)
-                                                .background(Color(red: 0.0, green: 0.15, blue: 0.18))
-                                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.primary, lineWidth: 1))
-                                        }
-                                        .padding(8)
-                                        .background(M3.surfaceHigh)
-                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-                                    }
-                                }
-                            }
-                        }
-
-                        // Manual Host IP Input & Connect
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("MANUAL PARTY HOST IP:")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
-
-                            HStack(spacing: 6) {
-                                TextField("Host IP (e.g. 192.168.1.100)", text: $manualJoinIp)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .padding(6)
-                                    .background(M3.surfaceHigh)
-                                    .foregroundColor(.white)
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-
-                                Button("JOIN") {
-                                    let trimmed = manualJoinIp.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    if !trimmed.isEmpty {
-                                        engine.joinParty(hostIp: trimmed, port: 5004)
-                                    }
-                                }
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.tertiary, lineWidth: 1))
-                            }
-                        }
-                        .padding(10)
-                        .background(Color(red: 0.05, green: 0.05, blue: 0.07))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        // Read-Only Host-Controlled Stream Settings (Joiners Cannot Edit)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("🔒 HOST-CONTROLLED STREAM SETTINGS:")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.primary)
-                            Text("Codec: \(engine.activeCodecName) • Bitrate: \(engine.opusBitrateKbps) kbps")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.white)
-                            Text("Buffer: \(engine.bufferMode) • Target Delay: \(engine.bufferTargetMs) ms")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
-                            Text("Only the Party Host can change bitrate, buffer size, and target delay.")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundColor(Color(white: 0.55))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(Color(red: 0.05, green: 0.05, blue: 0.07))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                        // Live Delay Graph in Party Join
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("PARTY JOIN LIVE DELAY GRAPH:")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(.white)
-
-                            LiveDelayGraphView(
-                                history: engine.delayHistory,
-                                targetMs: Double(engine.bufferTargetMs),
-                                currentBufMs: engine.latencyMs
-                            )
-                        }
-
-                        // Active Connection / Joined Card
-                        if engine.isPartyJoined {
+                        // Active Party Hosts Card
+                        DarkStudioCard(padding: 12) {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
+                                    Text("ACTIVE PARTY HOSTS")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(M3.primary)
+                                    Spacer()
+                                    Button("↻ Rescan") {
+                                        engine.sendPartyDiscoverProbe()
+                                    }
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(M3.primary)
+                                }
+
+                                if engine.discoveredPartyHosts.isEmpty {
+                                    Text("Scanning Wi-Fi / Hotspot for nearby hosts...")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(M3.onSurfaceVariant)
+                                        .padding(.vertical, 4)
+                                } else {
+                                    ForEach(engine.discoveredPartyHosts) { host in
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(host.name)
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundColor(M3.onSurface)
+                                                Text("\(host.ip):\(host.port)\(host.isExtended ? " • Repeater" : "")")
+                                                    .font(.system(size: 11, design: .monospaced))
+                                                    .foregroundColor(M3.onSurfaceVariant)
+                                            }
+                                            Spacer()
+                                            Button(action: {
+                                                engine.joinParty(hostIp: host.ip, port: host.port)
+                                            }) {
+                                                Text("Join")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundColor(M3.tertiary)
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 6)
+                                                    .background(M3.tertiaryContainer)
+                                                    .cornerRadius(10)
+                                            }
+                                        }
+                                        .padding(10)
+                                        .background(M3.surfaceLow)
+                                        .cornerRadius(12)
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    TextField("Manual host IP", text: $manualJoinIp)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .padding(8)
+                                        .background(M3.surfaceHigh)
+                                        .foregroundColor(M3.onSurface)
+                                        .cornerRadius(10)
+                                    Button("Join") {
+                                        let trimmed = manualJoinIp.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if !trimmed.isEmpty {
+                                            engine.joinParty(hostIp: trimmed, port: 5004)
+                                        }
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(M3.tertiary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(M3.tertiaryContainer)
+                                    .cornerRadius(10)
+                                }
+                            }
+                        }
+
+                        if engine.isPartyJoined {
+                            DarkStudioCard(padding: 12) {
+                                HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("PARTY JOINER ACTIVE")
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        Text("Connected to Host")
+                                            .font(.system(size: 12, weight: .semibold))
                                             .foregroundColor(M3.tertiary)
-                                        Text("Connected to \(engine.currentPartyHostIp):5004 • In sync")
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundColor(Color(white: 0.7))
+                                        Text("\(engine.currentPartyHostIp):5004")
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundColor(M3.onSurfaceVariant)
                                     }
                                     Spacer()
-                                    Button(action: {
-                                        engine.leaveParty()
-                                    }) {
-                                        Text("[ ■ LEAVE PARTY ]")
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundColor(Color(red: 1.0, green: 0.27, blue: 0.27))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(Color(red: 0.20, green: 0.0, blue: 0.0))
-                                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 1.0, green: 0.27, blue: 0.27), lineWidth: 1))
+                                    Button(action: { engine.leaveParty() }) {
+                                        Text("Leave Party")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(M3.errorRed)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 8)
+                                            .background(M3.errorContainer)
+                                            .cornerRadius(10)
                                     }
                                 }
                             }
-                            .padding(10)
-                            .background(Color(red: 0.06, green: 0.12, blue: 0.06))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(M3.tertiary, lineWidth: 1))
+                        }
 
-                            // Post-Join: Extend This Party (Hotspot Repeater)
-                            VStack(alignment: .leading, spacing: 8) {
-                                Toggle(isOn: Binding(
-                                    get: { engine.isPartyExtending },
-                                    set: { _ in engine.toggleExtendParty() }
-                                )) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("📡 EXTEND THIS PARTY (HOTSPOT REPEATER)")
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.0))
-                                        Text("Re-broadcast incoming party sound to phones connected to your hotspot.")
-                                            .font(.system(size: 9, design: .monospaced))
-                                            .foregroundColor(Color(white: 0.6))
-                                    }
-                                }
-                                .toggleStyle(SwitchToggleStyle(tint: Color(red: 1.0, green: 0.85, blue: 0.0)))
+                        // Read-Only Host Stream Badge
+                        DarkStudioCard(padding: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("HOST STREAM")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(M3.onSurfaceVariant)
+                                Text("\(engine.activeCodecName) • \(engine.opusBitrateKbps) kbps  |  Buffer \(engine.bufferMode) (\(engine.bufferTargetMs) ms)")
+                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                    .foregroundColor(M3.primary)
+                            }
+                        }
 
-                                if engine.isPartyExtending {
-                                    let extQrUri = engine.makePartyQrUri(isExtended: true)
-                                    VStack(spacing: 4) {
-                                        if let repQr = QRCodeHelper.generateQRCode(from: extQrUri) {
-                                            Image(uiImage: repQr)
-                                                .interpolation(.none)
-                                                .resizable()
-                                                .scaledToFit()
-                                                .frame(width: 130, height: 130)
-                                                .background(Color.white)
-                                                .padding(4)
+                        LiveDelayGraphView(
+                            history: engine.delayHistory,
+                            targetMs: Double(engine.bufferTargetMs),
+                            currentBufMs: engine.latencyMs
+                        )
+
+                        // Collapsible Extend Party (Hotspot Repeater) Toggle
+                        if engine.isPartyJoined {
+                            DarkStudioCard(padding: 12) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Toggle(isOn: Binding(
+                                        get: { engine.isPartyExtending },
+                                        set: { _ in engine.toggleExtendParty() }
+                                    )) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Extend Party (Hotspot Repeater)")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundColor(M3.onSurface)
+                                            Text("Reveal repeater IP & QR to share over your hotspot")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(M3.onSurfaceVariant)
                                         }
-                                        Text("REPEATER IP: \(engine.localIpAddress)")
-                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                            .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.0))
                                     }
-                                    .frame(maxWidth: .infinity)
+                                    .toggleStyle(SwitchToggleStyle(tint: M3.primary))
+
+                                    if engine.isPartyExtending {
+                                        let extQrUri = engine.makePartyQrUri(isExtended: true)
+                                        VStack(spacing: 6) {
+                                            if let repQr = QRCodeHelper.generateQRCode(from: extQrUri) {
+                                                Image(uiImage: repQr)
+                                                    .interpolation(.none)
+                                                    .resizable()
+                                                    .scaledToFit()
+                                                    .frame(width: 128, height: 128)
+                                                    .padding(4)
+                                                    .background(Color.white)
+                                                    .cornerRadius(8)
+                                            }
+                                            Text("Repeater IP: \(engine.localIpAddress)")
+                                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                                .foregroundColor(M3.tertiary)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                    }
                                 }
                             }
-                            .padding(10)
-                            .background(Color(red: 0.07, green: 0.07, blue: 0.05))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(red: 1.0, green: 0.85, blue: 0.0), lineWidth: 1))
                         }
                     }
                 }
@@ -1304,246 +1253,284 @@ struct SettingsStudioTab: View {
     @State private var showUniversalEQSheet: Bool = false
     @State private var showExportPicker: Bool = false
     @State private var showInstallShareSheet: Bool = false
+    @State private var showAdvanced: Bool = false
+    @State private var listenPortInput: String = ""
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // 1. UPDATES & VERSION (TOP)
-                VStack(alignment: .leading, spacing: 8) {
-                    let buildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let buildStr = buildSha != "dev" ? " (\(buildSha.prefix(7)))" : ""
-                    Text("AirSpeaker v\(appVersion)\(buildStr)")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .foregroundColor(M3.primary)
+            VStack(alignment: .leading, spacing: 12) {
+                // 1. UPDATES & VERSION
+                DarkStudioCard(padding: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        let buildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let buildStr = buildSha != "dev" ? " (\(buildSha.prefix(7)))" : ""
+                        Text("AirSpeaker v\(appVersion)\(buildStr)")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(M3.onSurface)
 
-                    Button(action: {
-                        engine.checkForUpdates(manual: true)
-                    }) {
-                        Text("🔄 CHECK FOR UPDATES")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundColor(M3.primary)
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(Color(white: 0.08))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.primary, lineWidth: 1))
-                    }
+                        Button(action: { engine.checkForUpdates(manual: true) }) {
+                            Text("Check for Updates")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(M3.onPrimaryContainer)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(M3.primaryContainer)
+                                .cornerRadius(12)
+                        }
 
-                    if engine.isDownloadingUpdate {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ProgressView(value: engine.updateDownloadProgress)
-                                .progressViewStyle(LinearProgressViewStyle(tint: M3.tertiary))
-                            HStack {
-                                Text(engine.updateDownloadDetailText)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(M3.primary)
-                                Spacer()
-                                Button("[ CANCEL ]") { engine.cancelUpdateDownload() }
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(Color(red: 1.0, green: 0.3, blue: 0.3))
+                        if engine.isDownloadingUpdate {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ProgressView(value: engine.updateDownloadProgress)
+                                    .progressViewStyle(LinearProgressViewStyle(tint: M3.tertiary))
+                                HStack {
+                                    Text(engine.updateDownloadDetailText)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundColor(M3.primary)
+                                    Spacer()
+                                    Button("Cancel") { engine.cancelUpdateDownload() }
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(M3.errorRed)
+                                }
+                            }
+                        } else if let fileUrl = engine.downloadedUpdateFileUrl {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Saved to Downloads/AirSpeaker/\(engine.updateAssetName)")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(M3.tertiary)
+                                HStack(spacing: 8) {
+                                    Button(action: { showInstallShareSheet = true }) {
+                                        Text("Install Now")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(M3.onTertiaryContainer)
+                                            .frame(maxWidth: .infinity, minHeight: 36)
+                                            .background(M3.tertiaryContainer)
+                                            .cornerRadius(12)
+                                    }
+                                    .sheet(isPresented: $showInstallShareSheet) {
+                                        ShareSheet(items: [fileUrl])
+                                    }
+
+                                    Button(action: {
+                                        if !engine.openDownloadsInFilesApp() { showExportPicker = true }
+                                    }) {
+                                        Text("Show in Files")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(M3.onSecondaryContainer)
+                                            .frame(maxWidth: .infinity, minHeight: 36)
+                                            .background(M3.secondaryContainer)
+                                            .cornerRadius(12)
+                                    }
+                                    .sheet(isPresented: $showExportPicker) {
+                                        DocumentExportPicker(url: fileUrl)
+                                    }
+                                }
+                            }
+                        } else if !engine.updateDownloadUrl.isEmpty && engine.updateDownloadUrl != "https://github.com/HSAdib/AirSpeaker/releases/latest" {
+                            Button(action: { engine.startUpdateDownload() }) {
+                                Text("Download Update (\(engine.updateAvailableVersion))")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(M3.tertiary)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(M3.tertiaryContainer)
+                                    .cornerRadius(12)
                             }
                         }
-                    } else if let fileUrl = engine.downloadedUpdateFileUrl {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("✔ Saved to Files → AirSpeaker → Downloads/AirSpeaker/\(engine.updateAssetName)")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
+
+                        if !engine.updateStatusMessage.isEmpty {
+                            Text(engine.updateStatusMessage)
+                                .font(.system(size: 11))
+                                .foregroundColor(M3.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                // 2. UNIVERSAL MASTER EQUALIZER
+                DarkStudioCard(padding: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("UNIVERSAL MASTER EQUALIZER")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(M3.primary)
+                            Spacer()
+                            StudioEQCornerButton(enabled: engine.universalEQ.enabled) {
+                                showUniversalEQSheet = true
+                            }
+                            .sheet(isPresented: $showUniversalEQSheet) {
+                                StudioEqualizerSheetView(title: "Universal Equalizer", config: $engine.universalEQ, engine: engine)
+                            }
+                        }
+
+                        Toggle(isOn: $engine.universalApplyTx) {
+                            Text("Apply to Outbound Audio (Serve & Host)")
+                                .font(.system(size: 12))
+                                .foregroundColor(M3.onSurface)
+                        }
+                        .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+
+                        Toggle(isOn: $engine.universalApplyRx) {
+                            Text("Apply to Inbound Audio (Play & Join)")
+                                .font(.system(size: 12))
+                                .foregroundColor(M3.onSurface)
+                        }
+                        .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+                    }
+                }
+
+                // 3. COLLAPSIBLE ADVANCED DRAWER (Collapsed by default)
+                DarkStudioCard(padding: 14) {
+                    DisclosureGroup(isExpanded: $showAdvanced) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            // Listen Port Override
                             HStack(spacing: 8) {
-                                Button(action: { showInstallShareSheet = true }) {
-                                    Text("⚡ INSTALL NOW")
-                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                        .foregroundColor(M3.onTertiaryContainer)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                        .background(M3.tertiaryContainer)
-                                        .cornerRadius(14)
+                                Text("Listen Port")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(M3.onSurfaceVariant)
+                                Spacer()
+                                TextField("\(engine.localListenPort)", text: $listenPortInput)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .keyboardType(.numberPad)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .frame(width: 72)
+                                    .background(M3.surfaceHigh)
+                                    .foregroundColor(M3.onSurface)
+                                    .cornerRadius(8)
+                                Button("Apply") {
+                                    if let p = UInt16(listenPortInput.trimmingCharacters(in: .whitespacesAndNewlines)), p >= 1024 {
+                                        listenPortInput = "\(p)"
+                                        engine.applyLocalListenPort(p)
+                                    } else {
+                                        listenPortInput = "\(engine.localListenPort)"
+                                    }
                                 }
-                                .sheet(isPresented: $showInstallShareSheet) {
-                                    ShareSheet(items: [fileUrl])
-                                }
-
-                                Button(action: {
-                                    if !engine.openDownloadsInFilesApp() { showExportPicker = true }
-                                }) {
-                                    Text("📂 SEE IN FILES")
-                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                        .foregroundColor(M3.onSecondaryContainer)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                        .background(M3.secondaryContainer)
-                                        .cornerRadius(14)
-                                }
-                                .sheet(isPresented: $showExportPicker) {
-                                    DocumentExportPicker(url: fileUrl)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(M3.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(M3.surfaceHigh)
+                                .cornerRadius(8)
+                            }
+                            .onAppear {
+                                if listenPortInput.isEmpty {
+                                    listenPortInput = "\(engine.localListenPort)"
                                 }
                             }
-                        }
-                    } else if !engine.updateDownloadUrl.isEmpty && engine.updateDownloadUrl != "https://github.com/HSAdib/AirSpeaker/releases/latest" {
-                        Button(action: { engine.startUpdateDownload() }) {
-                            Text("⬇ DOWNLOAD UPDATE (\(engine.updateAvailableVersion))")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+
+                            Divider().background(M3.outline)
+
+                            Text("AUDIO ENGINE")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(M3.onSurfaceVariant)
+                            RadioLine(title: "AVAudioEngine Low-Latency", isSelected: engine.outputEngineMode == "OBOE_LOW_LATENCY") {
+                                engine.outputEngineMode = "OBOE_LOW_LATENCY"
+                                engine.applyAudioSessionMode()
+                                engine.sendConfigSync()
+                            }
+                            RadioLine(title: "Standard AudioUnit Output", isSelected: engine.outputEngineMode == "AUDIOTRACK_STANDARD") {
+                                engine.outputEngineMode = "AUDIOTRACK_STANDARD"
+                                engine.applyAudioSessionMode()
+                                engine.sendConfigSync()
+                            }
+
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Output Route")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(M3.onSurfaceVariant)
+                                    Text(engine.activeAudioRouteName)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(M3.tertiary)
+                                }
+                                Spacer()
+                                AudioRoutePickerView()
+                                    .frame(width: 34, height: 34)
+                            }
+
+                            Divider().background(M3.outline)
+
+                            Text("AUDIO FOCUS")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(M3.onSurfaceVariant)
+                            RadioLine(title: "Mix With Others", isSelected: engine.exclusiveAudioMode == "MIX_WITH_OTHERS") {
+                                engine.exclusiveAudioMode = "MIX_WITH_OTHERS"
+                                engine.applyAudioSessionMode()
+                                engine.sendConfigSync()
+                            }
+                            RadioLine(title: "Exclusive (Mute on other apps)", isSelected: engine.exclusiveAudioMode == "EXCLUSIVE") {
+                                engine.exclusiveAudioMode = "EXCLUSIVE"
+                                engine.applyAudioSessionMode()
+                                engine.sendConfigSync()
+                            }
+                            RadioLine(title: "Always Play", isSelected: engine.exclusiveAudioMode == "ALWAYS_PLAY") {
+                                engine.exclusiveAudioMode = "ALWAYS_PLAY"
+                                engine.applyAudioSessionMode()
+                                engine.sendConfigSync()
+                            }
+
+                            Toggle(isOn: Binding(
+                                get: { engine.stopOnHeadsetDisconnect },
+                                set: { engine.stopOnHeadsetDisconnect = $0; engine.sendConfigSync() }
+                            )) {
+                                Text("Pause stream on headset disconnection")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(M3.onSurface)
+                            }
+                            .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+
+                            Toggle(isOn: $engine.keepScreenAwake) {
+                                Text("Keep screen awake while open")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(M3.onSurface)
+                            }
+                            .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
+
+                            Divider().background(M3.outline)
+
+                            HStack {
+                                Text("NETWORK INTERFACES")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(M3.onSurfaceVariant)
+                                Spacer()
+                                Button("Refresh") { engine.refreshAdapterIps() }
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(M3.primary)
+                            }
+
+                            Text(engine.availableIpListText.isEmpty ? "en0: 127.0.0.1" : engine.availableIpListText)
+                                .font(.system(size: 11, design: .monospaced))
                                 .foregroundColor(M3.tertiary)
-                                .frame(maxWidth: .infinity, minHeight: 34)
-                                .background(Color(white: 0.08))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.tertiary, lineWidth: 1))
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(M3.surfaceLow)
+                                .cornerRadius(10)
+
+                            HStack {
+                                Button(action: {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        UIApplication.shared.open(url)
+                                    }
+                                }) {
+                                    Text("iOS App Permissions")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(M3.primary)
+                                }
+                                Spacer()
+                                Text("Sync Rev: \(engine.localSyncRev)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(M3.onSurfaceVariant)
+                            }
                         }
-                    }
-
-                    if !engine.updateStatusMessage.isEmpty {
-                        Text(engine.updateStatusMessage)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(Color(white: 0.7))
-                    }
-                }
-                .padding(10)
-                .background(M3.surface)
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                // 2. AUDIO ENGINE & PLAYBACK BEHAVIOR
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("AUDIO ENGINE & PLAYBACK:")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-
-                    RadioLine(title: "AVAudioEngine Low-Latency", isSelected: engine.outputEngineMode == "OBOE_LOW_LATENCY") {
-                        engine.outputEngineMode = "OBOE_LOW_LATENCY"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-                    RadioLine(title: "Standard AudioUnit Output", isSelected: engine.outputEngineMode == "AUDIOTRACK_STANDARD") {
-                        engine.outputEngineMode = "AUDIOTRACK_STANDARD"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-
-                    Divider().background(Color(white: 0.2))
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("OUTPUT DEVICE:")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(Color(white: 0.7))
-                            Text(engine.activeAudioRouteName)
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(M3.tertiary)
-                        }
-                        Spacer()
-                        AudioRoutePickerView()
-                            .frame(width: 34, height: 34)
-                    }
-
-                    Divider().background(Color(white: 0.2))
-
-                    Text("AUDIO FOCUS:")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color(white: 0.7))
-
-                    RadioLine(title: "Mix With Others", isSelected: engine.exclusiveAudioMode == "MIX_WITH_OTHERS") {
-                        engine.exclusiveAudioMode = "MIX_WITH_OTHERS"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-                    RadioLine(title: "Exclusive (Mute on other apps)", isSelected: engine.exclusiveAudioMode == "EXCLUSIVE") {
-                        engine.exclusiveAudioMode = "EXCLUSIVE"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-                    RadioLine(title: "Always Play", isSelected: engine.exclusiveAudioMode == "ALWAYS_PLAY") {
-                        engine.exclusiveAudioMode = "ALWAYS_PLAY"
-                        engine.applyAudioSessionMode()
-                        engine.sendConfigSync()
-                    }
-
-                    Toggle(isOn: Binding(
-                        get: { engine.stopOnHeadsetDisconnect },
-                        set: { engine.stopOnHeadsetDisconnect = $0; engine.sendConfigSync() }
-                    )) {
-                        Text("Pause stream on headset disconnection")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.white)
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-
-                    Toggle(isOn: $engine.keepScreenAwake) {
-                        Text("Keep screen awake while open")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.white)
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-                }
-                .padding(10)
-                .background(M3.surface)
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                // 3. UNIVERSAL MASTER EQUALIZER
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("UNIVERSAL EQUALIZER (5-BAND):")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                        Spacer()
-                        StudioEQCornerButton(enabled: engine.universalEQ.enabled) {
-                            showUniversalEQSheet = true
-                        }
-                        .sheet(isPresented: $showUniversalEQSheet) {
-                            StudioEqualizerSheetView(title: "UNIVERSAL EQUALIZER", config: $engine.universalEQ, engine: engine)
-                        }
-                    }
-
-                    Toggle(isOn: $engine.universalApplyTx) {
-                        Text("Apply to Outbound Audio (SERVE / HOST)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(Color(white: 0.8))
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-
-                    Toggle(isOn: $engine.universalApplyRx) {
-                        Text("Apply to Inbound Audio (PLAYER / JOIN)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(Color(white: 0.8))
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
-                }
-                .padding(10)
-                .background(M3.surface)
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
-
-                // 4. NETWORK INTERFACES
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("LOCAL NETWORK IPS:")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                        Spacer()
-                        Button("[ REFRESH ]") { engine.refreshAdapterIps() }
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.top, 10)
+                    } label: {
+                        Text("Advanced (Engine, Ports, Network)")
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(M3.primary)
                     }
-
-                    Text(engine.availableIpListText.isEmpty ? "en0        : 127.0.0.1" : engine.availableIpListText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(M3.tertiary)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(M3.surfaceLow)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(white: 0.2), lineWidth: 1))
-
-                    Button(action: {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }) {
-                        Text("🔒 OPEN IOS PERMISSIONS")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(M3.primary)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(Color(white: 0.08))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(M3.primary, lineWidth: 1))
-                    }
+                    .accentColor(M3.primary)
                 }
-                .padding(10)
-                .background(M3.surface)
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.2), lineWidth: 1))
             }
             .padding(14)
         }
@@ -1719,12 +1706,12 @@ struct RadioChip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 10, weight: isSelected ? .bold : .regular, design: .monospaced))
-                .foregroundColor(isSelected ? M3.tertiary : Color(white: 0.6))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(isSelected ? Color(red: 0.06, green: 0.13, blue: 0.06) : Color(white: 0.05))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSelected ? M3.tertiary : Color(white: 0.2), lineWidth: 1))
+                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                .foregroundColor(isSelected ? M3.tertiary : M3.onSurfaceVariant)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(isSelected ? M3.tertiaryContainer : M3.surfaceHigh)
+                .cornerRadius(10)
         }
     }
 }
@@ -1736,14 +1723,14 @@ struct RadioLine: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(isSelected ? "[●]" : "[○]")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(isSelected ? M3.tertiary : Color(white: 0.5))
+            HStack(spacing: 8) {
+                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 13))
+                    .foregroundColor(isSelected ? M3.primary : M3.onSurfaceVariant)
 
                 Text(title)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(isSelected ? .white : Color(white: 0.7))
+                    .font(.system(size: 12))
+                    .foregroundColor(isSelected ? M3.onSurface : M3.onSurfaceVariant)
                 Spacer()
             }
         }
@@ -1757,12 +1744,12 @@ struct TelemetryRow: View {
     var body: some View {
         HStack {
             Text(label)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(Color(white: 0.55))
+                .font(.system(size: 11))
+                .foregroundColor(M3.onSurfaceVariant)
             Spacer()
             Text(value)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundColor(.white)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundColor(M3.onSurface)
         }
     }
 }
@@ -2043,60 +2030,40 @@ struct StudioHelpModal: View {
         ZStack {
             M3.bg.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("AIRSPEAKER STUDIO GUIDE")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(M3.tertiary)
+                    Text("AirSpeaker Guide")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(M3.onSurface)
                     Spacer()
-                    Button("✕ CLOSE") {
+                    Button("Close") {
                         isPresented = false
                     }
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(M3.primary)
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, 4)
 
                 ScrollView {
                     Text("""
-============================================================
-AIRSPEAKER STUDIO — CROSS-PLATFORM GUIDE
-============================================================
+AirSpeaker — Cross-Platform Low-Latency Wireless Audio
 
-PLATFORMS:
-• iOS 16.0–18+ (iPhone & iPad with AVAudioEngine)
-• Android 7.0–15+ (API 24+) (Oboe C++ AAudio ultra-low latency)
-• Windows 11 / 10 (WASAPI Loopback, BlackHole / PipeWire)
-• macOS Sonoma / Ventura / Monterey (CoreAudio / BlackHole)
-• Linux: Ubuntu, Mint, Arch, Debian (PipeWire / PulseAudio)
+Platforms:
+• iOS 16–18+ (AVAudioEngine low-latency player & ReplayKit capture)
+• Android 7–15+ (Oboe C++ AAudio & internal audio capture)
+• Windows, macOS & Linux desktop host & player
 
-1. WIRELESS SPEAKER PLAYER (PORT 5004):
-------------------------------------------------------------
-* Connect both sender and receiver to the same Wi-Fi or Hotspot.
-* Tap [ ▶ START SPEAKER PLAYER (PORT 5004) ] on iPhone.
-* Stream real-time lossless 48 kHz stereo PCM16 with <35 ms delay!
-
-2. INTERNAL SYSTEM AUDIO SERVE (PORT 5004):
-------------------------------------------------------------
-* Tap [ 📡 START SERVING AUDIO (PORT 5004) ] in SERVE tab.
-* Captures device audio (music, videos, games) via ReplayKit.
-* Streams to any PC, Mac, Linux, or Phone running AirSpeaker.
-
-3. MULTI-DEVICE PARTY MODE:
-------------------------------------------------------------
-* 👑 HOST: Tap [ 👑 HOST A PARTY ] to generate a QR code.
-  Multiple phones and PCs can join the party simultaneously.
-* 🎧 JOIN: Tap [ 🎧 JOIN A PARTY ] to scan QR code or select
-  discovered hosts on the network.
-* 📡 EXTEND: Turn on Personal Hotspot and tap 'Extend This Party'
-  to act as a secondary repeater for infinite range!
-============================================================
+Tabs:
+1. Play: Connect to a PC, Mac, Linux, or Peer sender over UDP 5004 with lossless PCM16 or Opus audio.
+2. Serve: Stream in-app audio via ReplayKit to any AirSpeaker receiver.
+3. Party: Host a multi-device broadcast with QR code or Join an active host and extend over Personal Hotspot.
+4. Settings: Updates, Master 5-band Equalizer, and Advanced engine/port/network options.
 """)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(Color(white: 0.8))
+                    .font(.system(size: 13))
+                    .foregroundColor(M3.onSurfaceVariant)
                 }
             }
-            .padding(14)
+            .padding(16)
         }
     }
 }
