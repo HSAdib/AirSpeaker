@@ -1837,11 +1837,18 @@ class AirSpeakerApp:
         prev_idx = self.pc_output_combo.current()
         outputs = list_output_devices()
         self._pc_output_devices = outputs
-        entries = [f"{d['name']}" + (" (Default)" if d.get("is_default") else "") for d in outputs]
-        self.pc_output_combo["values"] = entries if entries else ["(none found)"]
+        default_lbl = (
+            "Auto (System Default Output)"
+            if not sys.platform.startswith("linux")
+            else "Auto (Linux Default Output)"
+        )
+        entries = [default_lbl] + [
+            f"{d['name']}" + (" (Default)" if d.get("is_default") else "") for d in outputs
+        ]
+        self.pc_output_combo["values"] = entries
         if 0 <= prev_idx < len(entries):
             self.pc_output_combo.current(prev_idx)
-        elif entries:
+        else:
             self.pc_output_combo.current(0)
 
     def _on_adapter_selected(self, event=None) -> None:
@@ -1851,11 +1858,16 @@ class AirSpeakerApp:
             self.pc_self_ip_var.set(self._adapter_data[sel].get("ip", "Unknown"))
         self._refresh_party_qr()
 
-    def _on_pc_output_selected(self, event=None) -> None:
+    def _selected_pc_output_index(self) -> Optional[object]:
+        if not hasattr(self, "pc_output_combo"):
+            return None
         sel = self.pc_output_combo.current()
-        pc_out_idx = None
-        if 0 <= sel < len(self._pc_output_devices):
-            pc_out_idx = self._pc_output_devices[sel]["index"]
+        if sel > 0 and (sel - 1) < len(self._pc_output_devices):
+            return self._pc_output_devices[sel - 1]["index"]
+        return None
+
+    def _on_pc_output_selected(self, event=None) -> None:
+        pc_out_idx = self._selected_pc_output_index()
         if self._phone_receiver:
             self._phone_receiver.set_output_device(pc_out_idx)
         if self._party_join_receiver:
@@ -2486,16 +2498,14 @@ class AirSpeakerApp:
             port = AUDIO_PORT
             self.party_join_port_var.set(str(AUDIO_PORT))
 
-        pc_out_idx = None
-        out_sel = self.pc_output_combo.current()
-        if 0 <= out_sel < len(self._pc_output_devices):
-            pc_out_idx = self._pc_output_devices[out_sel]["index"]
+        pc_out_idx = self._selected_pc_output_index()
 
         try:
             self._party_join_receiver = AudioReceiver(
                 port=port,
                 output_device_index=pc_out_idx,
                 target_buffer_ms=self.custom_buffer_var.get(),
+                auto_mode=(self.buffer_mode_var.get() == "AUTO"),
                 on_stats=self._on_party_join_stats,
                 on_packet=self._relay_party_packet,
             )
@@ -2851,8 +2861,10 @@ class AirSpeakerApp:
                 self.buffer_val_label.config(text=f"{self.custom_buffer_var.get():.1f} ms")
             if self._phone_receiver:
                 self._phone_receiver.set_target_buffer_ms(self.custom_buffer_var.get())
+                self._phone_receiver.set_auto_mode(self.buffer_mode_var.get() == "AUTO")
             if self._party_join_receiver:
                 self._party_join_receiver.set_target_buffer_ms(self.custom_buffer_var.get())
+                self._party_join_receiver.set_auto_mode(self.buffer_mode_var.get() == "AUTO")
             self._update_codec_ui_state()
         finally:
             self._suppress_sync = False
@@ -2913,9 +2925,12 @@ class AirSpeakerApp:
                 self.buffer_val_label.config(text=f"{cur_ms:.1f} ms")
             if hasattr(self, "play_target_var"):
                 self.play_target_var.set(f"{cur_ms:.1f} ms")
+            is_auto = (mode == "AUTO")
             if self._phone_receiver:
+                self._phone_receiver.set_auto_mode(is_auto)
                 self._phone_receiver.set_target_buffer_ms(cur_ms)
             if self._party_join_receiver:
+                self._party_join_receiver.set_auto_mode(is_auto)
                 self._party_join_receiver.set_target_buffer_ms(cur_ms)
         finally:
             self._suppress_sync = False
@@ -2940,7 +2955,11 @@ class AirSpeakerApp:
         if hasattr(self, "play_target_var"):
             self.play_target_var.set(f"{fval:.1f} ms")
         if self._phone_receiver:
+            self._phone_receiver.set_auto_mode(False)
             self._phone_receiver.set_target_buffer_ms(fval)
+        if self._party_join_receiver:
+            self._party_join_receiver.set_auto_mode(False)
+            self._party_join_receiver.set_target_buffer_ms(fval)
         self.buffer_mode_var.set("CUSTOM")
         self.audio_profile_var.set("CUSTOM")
         self._update_expected_delay_label()
@@ -3193,6 +3212,14 @@ class AirSpeakerApp:
                     bmode = str(msg["buffer_mode"])
                     if bmode in ("LOW", "MEDIUM", "HIGH", "AUTO", "CUSTOM"):
                         self.buffer_mode_var.set(bmode)
+
+                is_auto_sync = (self.buffer_mode_var.get() == "AUTO")
+                if "auto_buffer" in msg:
+                    is_auto_sync = bool(msg["auto_buffer"])
+                if self._phone_receiver:
+                    self._phone_receiver.set_auto_mode(is_auto_sync)
+                if self._party_join_receiver:
+                    self._party_join_receiver.set_auto_mode(is_auto_sync)
 
                 if "custom_buffer_ms" in msg:
                     try:
@@ -3793,17 +3820,14 @@ class AirSpeakerApp:
             return
         if self._party_join_receiver and self._party_join_receiver.is_running:
             self._stop_party_join()
-        pc_out_idx = None
-        if hasattr(self, "pc_output_combo"):
-            out_sel = self.pc_output_combo.current()
-            if 0 <= out_sel < len(self._pc_output_devices):
-                pc_out_idx = self._pc_output_devices[out_sel]["index"]
+        pc_out_idx = self._selected_pc_output_index()
 
         port = self._get_pc_listen_port()
         self._phone_receiver = AudioReceiver(
             port=port,
             output_device_index=pc_out_idx,
             target_buffer_ms=self.custom_buffer_var.get(),
+            auto_mode=(self.buffer_mode_var.get() == "AUTO"),
             on_stats=self._on_rx_pps_update,
         )
         if self._play_selected_server_ip:
@@ -4753,9 +4777,12 @@ class AirSpeakerApp:
                 self.buffer_val_label.config(text=f"{buf_ms:.1f} ms")
             if hasattr(self, "play_target_var"):
                 self.play_target_var.set(f"{buf_ms:.1f} ms")
+            is_auto_cfg = (self.buffer_mode_var.get() == "AUTO")
             if self._phone_receiver:
+                self._phone_receiver.set_auto_mode(is_auto_cfg)
                 self._phone_receiver.set_target_buffer_ms(buf_ms)
             if self._party_join_receiver:
+                self._party_join_receiver.set_auto_mode(is_auto_cfg)
                 self._party_join_receiver.set_target_buffer_ms(buf_ms)
             self.volume_gain_var.set(float(self.cfg.get("volume_gain", 1.0)))
             self.gain_val_label.config(text=f"{int(self.volume_gain_var.get() * 100)}%")

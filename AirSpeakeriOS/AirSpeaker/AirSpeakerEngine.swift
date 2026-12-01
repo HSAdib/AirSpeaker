@@ -642,7 +642,13 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             stateLock.unlock()
         }
     }
-    @Published public var bufferMode: String = "AUTO" // AUTO or FIXED
+    @Published public var bufferMode: String = "AUTO" { // AUTO, LOW, MEDIUM, HIGH, or CUSTOM
+        didSet {
+            stateLock.lock()
+            atomicBufferMode = bufferMode
+            stateLock.unlock()
+        }
+    }
     @Published public var soundMode: String = "BALANCED" // BALANCED, GAMING, QUALITY, CUSTOM
 
     // Studio Telemetry & PC Synced State
@@ -776,7 +782,10 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     private var atomicVolume: Float = 1.0
     private var atomicMuted: Bool = false
     private var atomicBufferTargetMs: Int = 30
+    private var atomicBufferMode: String = "AUTO"
     private var atomicBluetoothRoute: Bool = false
+    private var atomicRouteGeneration: UInt64 = 0
+    private var atomicLastScheduleUptime: TimeInterval = 0
     private var playbackSessionId: Int = 0
     private var atomicRelayActive: Bool = false
     private var atomicConnectedServerIp: String = ""
@@ -1074,6 +1083,9 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
 
     @objc private func handleEngineConfigChange(notification: Notification) {
         updateActiveRouteName()
+        stateLock.lock()
+        atomicRouteGeneration &+= 1
+        stateLock.unlock()
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.isAudioPlaying else { return }
             self.audioControlQueue.async { [weak self] in
@@ -1082,6 +1094,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 self.playerNode.stop()
                 self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
                 self.audioBufferQueueCount.reset()
+                self.atomicLastScheduleUptime = 0
                 self.isPrebufferingAudio = true
                 if !self.audioEngine.isRunning {
                     self.audioEngine.prepare()
@@ -1152,12 +1165,16 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if isAudioPlaying && (reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || prevBt != btActive) {
             try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(preferredIOBufferDuration(btActive: btActive))
             rxEQDSP.reset()
+            stateLock.lock()
+            atomicRouteGeneration &+= 1
+            stateLock.unlock()
             audioControlQueue.async { [weak self] in
                 guard let self = self else { return }
                 self.playbackSessionId &+= 1
                 self.playerNode.stop()
                 self.playerNode.volume = self.atomicMuted ? 0.0 : 1.0
                 self.audioBufferQueueCount.reset()
+                self.atomicLastScheduleUptime = 0
                 self.isPrebufferingAudio = true
                 self.hasPlayedAudioInSession = false
                 if !self.audioEngine.isRunning {
@@ -1354,6 +1371,13 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         var localLastSyncReq: TimeInterval = 0
         var cachedMyIps: [String] = AirSpeakerEngine.getLocalIpv4Addresses()
         var lastIpRefresh: TimeInterval = ProcessInfo.processInfo.systemUptime
+        var btCoalesceL: [Float] = []
+        var btCoalesceR: [Float] = []
+        btCoalesceL.reserveCapacity(960)
+        btCoalesceR.reserveCapacity(960)
+        var scratchL: [Float] = [Float](repeating: 0, count: 960)
+        var scratchR: [Float] = [Float](repeating: 0, count: 960)
+        var lastSeenRouteGen: UInt64 = 0
 
         while isRxSessionActive(sessionId) {
             let bytesRead = withUnsafeMutablePointer(to: &senderAddr) { addrPtr in
@@ -1434,10 +1458,12 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             let curVolume = atomicVolume
             let curMuted = atomicMuted
             let curTargetMs = atomicBufferTargetMs
+            let curBufferMode = atomicBufferMode
             let btRoute = atomicBluetoothRoute
+            let curRouteGen = atomicRouteGeneration
             stateLock.unlock()
 
-            let effectiveTargetMs = btRoute ? max(100, curTargetMs) : curTargetMs
+            let effectiveTargetMs = (btRoute && curBufferMode == "AUTO") ? max(60, curTargetMs) : curTargetMs
 
             // Multi-Hop Party Relay (Daisy-Chain Forwarding) with thread-safe snapshot
             if relayActive && hopCount < 4 {
@@ -1542,65 +1568,134 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                     let frameCount = AVAudioFrameCount(pktChannels == 1 ? sampleCount : (sampleCount / 2))
                     guard frameCount > 0 else { continue }
 
-                    let frameDurMs = max(1.0, (Double(frameCount) * 1000.0) / 48000.0)
+                    if curRouteGen != lastSeenRouteGen || !btRoute {
+                        btCoalesceL.removeAll(keepingCapacity: true)
+                        btCoalesceR.removeAll(keepingCapacity: true)
+                        lastSeenRouteGen = curRouteGen
+                    }
+
+                    let inCount = Int(frameCount)
+                    if scratchL.count < inCount {
+                        scratchL = [Float](repeating: 0, count: inCount)
+                        scratchR = [Float](repeating: 0, count: inCount)
+                    }
+
+                    scratchL.withUnsafeMutableBufferPointer { lBuf in
+                        scratchR.withUnsafeMutableBufferPointer { rBuf in
+                            guard let leftPtr = lBuf.baseAddress, let rightPtr = rBuf.baseAddress else { return }
+                            if pktChannels == 1 {
+                                for i in 0..<inCount {
+                                    let off = i * 2
+                                    let u16 = UInt16(payload[off]) | (UInt16(payload[off + 1]) << 8)
+                                    let s = Float(Int16(bitPattern: u16)) / 32768.0
+                                    leftPtr[i] = s
+                                    rightPtr[i] = s
+                                }
+                            } else {
+                                for i in 0..<inCount {
+                                    let offL = i * 4
+                                    let offR = offL + 2
+                                    let uL = UInt16(payload[offL]) | (UInt16(payload[offL + 1]) << 8)
+                                    let uR = UInt16(payload[offR]) | (UInt16(payload[offR + 1]) << 8)
+                                    leftPtr[i] = Float(Int16(bitPattern: uL)) / 32768.0
+                                    rightPtr[i] = Float(Int16(bitPattern: uR)) / 32768.0
+                                }
+                            }
+
+                            let gain: Float = curMuted ? 0.0 : curVolume
+                            if curMuted {
+                                memset(leftPtr, 0, inCount * MemoryLayout<Float>.size)
+                                memset(rightPtr, 0, inCount * MemoryLayout<Float>.size)
+                                rxEQDSP.reset()
+                            } else {
+                                rxEQDSP.processFloatStereo(left: leftPtr, right: rightPtr, frameCount: inCount, gain: gain)
+                            }
+                        }
+                    }
+
+                    // Coalesce incoming 5ms PCM frames into 20ms (960-frame) blocks on Bluetooth A2DP/LE Audio
+                    // so the player node is not flooded with 200 tiny buffers per second.
+                    let schedFrames: AVAudioFrameCount
+                    var useCoalesced = false
+                    if btRoute && inCount < 960 {
+                        btCoalesceL.append(contentsOf: scratchL[0..<inCount])
+                        btCoalesceR.append(contentsOf: scratchR[0..<inCount])
+                        if btCoalesceL.count < 960 {
+                            continue
+                        }
+                        schedFrames = AVAudioFrameCount(btCoalesceL.count)
+                        useCoalesced = true
+                    } else {
+                        schedFrames = frameCount
+                    }
+
+                    let schedDurMs = max(1.0, (Double(schedFrames) * 1000.0) / 48000.0)
                     stateLock.lock()
-                    atomicFrameDurationMs = frameDurMs
+                    atomicFrameDurationMs = schedDurMs
                     stateLock.unlock()
 
-                    let maxQueued = max(8, Int(ceil((Double(effectiveTargetMs) * 2.0) / frameDurMs)))
+                    let headroomMs = (btRoute && curBufferMode == "AUTO") ? 35.0 : 20.0
+                    let maxQueued = max(btRoute ? 2 : 6, Int(ceil((Double(effectiveTargetMs) + headroomMs) / schedDurMs)))
                     if audioBufferQueueCount.value >= maxQueued {
+                        if useCoalesced {
+                            btCoalesceL.removeAll(keepingCapacity: true)
+                            btCoalesceR.removeAll(keepingCapacity: true)
+                        }
                         continue
                     }
 
-                    if let pcmBuf = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: frameCount) {
-                        pcmBuf.frameLength = frameCount
+                    if let pcmBuf = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: schedFrames) {
+                        pcmBuf.frameLength = schedFrames
                         let left = pcmBuf.floatChannelData![0]
                         let right = pcmBuf.floatChannelData![1]
 
-                        if pktChannels == 1 {
-                            for i in 0..<Int(frameCount) {
-                                let off = i * 2
-                                let u16 = UInt16(payload[off]) | (UInt16(payload[off + 1]) << 8)
-                                let s = Float(Int16(bitPattern: u16)) / 32768.0
-                                left[i] = s
-                                right[i] = s
+                        if useCoalesced {
+                            btCoalesceL.withUnsafeBufferPointer { srcL in
+                                if let base = srcL.baseAddress {
+                                    memcpy(left, base, Int(schedFrames) * MemoryLayout<Float>.size)
+                                }
                             }
+                            btCoalesceR.withUnsafeBufferPointer { srcR in
+                                if let base = srcR.baseAddress {
+                                    memcpy(right, base, Int(schedFrames) * MemoryLayout<Float>.size)
+                                }
+                            }
+                            btCoalesceL.removeAll(keepingCapacity: true)
+                            btCoalesceR.removeAll(keepingCapacity: true)
                         } else {
-                            for i in 0..<Int(frameCount) {
-                                let offL = i * 4
-                                let offR = offL + 2
-                                let uL = UInt16(payload[offL]) | (UInt16(payload[offL + 1]) << 8)
-                                let uR = UInt16(payload[offR]) | (UInt16(payload[offR + 1]) << 8)
-                                left[i] = Float(Int16(bitPattern: uL)) / 32768.0
-                                right[i] = Float(Int16(bitPattern: uR)) / 32768.0
+                            scratchL.withUnsafeBufferPointer { srcL in
+                                if let base = srcL.baseAddress {
+                                    memcpy(left, base, Int(schedFrames) * MemoryLayout<Float>.size)
+                                }
+                            }
+                            scratchR.withUnsafeBufferPointer { srcR in
+                                if let base = srcR.baseAddress {
+                                    memcpy(right, base, Int(schedFrames) * MemoryLayout<Float>.size)
+                                }
                             }
                         }
 
-                        let gain: Float = curMuted ? 0.0 : curVolume
-                        if curMuted {
-                            memset(left, 0, Int(frameCount) * MemoryLayout<Float>.size)
-                            memset(right, 0, Int(frameCount) * MemoryLayout<Float>.size)
-                            rxEQDSP.reset()
-                        } else {
-                            rxEQDSP.processFloatStereo(left: left, right: right, frameCount: Int(frameCount), gain: gain)
-                        }
-
-                        let btEffectiveFloor = btRoute ? max(100.0, Double(effectiveTargetMs)) : Double(effectiveTargetMs)
-                        let startupMinPrebuffer = max(2, Int(round(btEffectiveFloor / frameDurMs)))
-                        let resumeCapMs = btRoute ? 100.0 : 60.0
-                        let resumeMinPrebuffer = max(2, Int(round(min(btEffectiveFloor, resumeCapMs) / frameDurMs)))
+                        let targetDouble = Double(effectiveTargetMs)
+                        let startupMinPrebuffer = max(1, Int(round(targetDouble / schedDurMs)))
+                        let resumeCapMs = (btRoute && curBufferMode == "AUTO") ? 60.0 : targetDouble
+                        let resumeMinPrebuffer = max(1, Int(round(min(targetDouble, resumeCapMs) / schedDurMs)))
                         guard isRxSessionActive(sessionId) else { break }
                         audioControlQueue.async { [weak self] in
                             guard let self = self, self.isRxSessionActive(sessionId) else { return }
 
                             let playSession = self.playbackSessionId
+                            let nowSchedUptime = ProcessInfo.processInfo.systemUptime
                             if self.audioBufferQueueCount.value == 0 && !self.isPrebufferingAudio {
                                 self.atomicUnderruns.increment()
-                                self.isPrebufferingAudio = true
-                                if self.playerNode.isPlaying {
-                                    self.playerNode.pause()
+                                // Only hard-pause and re-prebuffer when silence genuinely persists (> 80ms)
+                                if self.atomicLastScheduleUptime > 0 && (nowSchedUptime - self.atomicLastScheduleUptime) > 0.080 {
+                                    self.isPrebufferingAudio = true
+                                    if self.playerNode.isPlaying {
+                                        self.playerNode.pause()
+                                    }
                                 }
                             }
+                            self.atomicLastScheduleUptime = nowSchedUptime
                             self.audioBufferQueueCount.increment()
                             self.playerNode.scheduleBuffer(pcmBuf, at: nil, options: []) { [weak self] in
                                 guard let self = self else { return }
@@ -1611,7 +1706,8 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                                 }
                             }
                             let neededPrebuffer = self.hasPlayedAudioInSession ? resumeMinPrebuffer : startupMinPrebuffer
-                            if self.isPrebufferingAudio && self.audioBufferQueueCount.value >= neededPrebuffer {
+                            if (self.isPrebufferingAudio && self.audioBufferQueueCount.value >= neededPrebuffer) ||
+                               (!self.isPrebufferingAudio && !self.playerNode.isPlaying) {
                                 self.isPrebufferingAudio = false
                                 self.hasPlayedAudioInSession = true
                                 if !self.audioEngine.isRunning {
@@ -2978,7 +3074,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.1"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

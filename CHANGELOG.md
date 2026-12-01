@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1] - 2026-12-02
+
+### Fixed
+- **Android Bluetooth Playback & Low-Latency Routing**: Returned Bluetooth audio playback to native C++ Oboe (`"BT • Oboe"`) trying `AAudio` (`AudioApi::Unspecified`, `SharingMode::Shared`) before falling back to `OpenSLES` (`btActive ? max(burst * 2, 1920) : max(burst * 2, 480)`), consolidated duplicate route-change callbacks onto a single `250 ms` debounce without forced reopen storms, and tightened the optional `AudioTrack` fallback buffer without draining partial zero-fill bursts.
+- **Unconditional Jitter Buffer Drift Trimming & `10 ms` Slider Precision**: Moved drift trimming outside the decode loop and trimmed excess packets when exiting prebuffering so Bluetooth/sink stalls never accumulate >2000 ms delay; fixed `observeCallbackFrames()` high-water latching and separated manual (`!autoMode`) vs adaptive (`autoMode`) buffering so a `10 ms` target stays at `10.0 ms` (never clamped to `50 ms`) while `AUTO` uses a smooth `60 ms` BT floor.
+- **Desktop Bluetooth Output Switching & Queue Bounds (`airspeaker-pc`)**: Added `"Auto (System Default Output)"`, monitored Windows default render endpoint changes every `1.5 s` in `_play_loop()` for seamless headset switching, prevented selecting Bluetooth Hands-Free (`HFP`) endpoints over Stereo (`A2DP`), trimmed `_pcm_queue` inside `_rx_loop()`, and honored manual delay sliders down to `10 ms` (`auto_mode` flag).
+- **iOS Bluetooth Buffer Coalescing & Slider Precision (`AirSpeakeriOS`)**: Coalesced `5 ms` PCM packets into `20 ms` (`960`-frame) blocks over Bluetooth, bounded `maxQueued` strictly, avoided hard-pausing on transient micro-underruns, and applied the `60 ms` BT floor only when `bufferMode == "AUTO"`.
+
 ## [1.5.0] - 2026-12-02
 
 ### Added

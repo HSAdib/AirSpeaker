@@ -96,6 +96,65 @@ def is_bluetooth_device_name(name: str) -> bool:
     return is_bluetooth_hfp_name(low) or any(kw in low for kw in _BT_KEYWORDS)
 
 
+def _bt_device_base_name(name: str) -> str:
+    low = normalize_device_name(name)
+    for token in ("hands-free ag audio", "hands-free", "ag audio", "stereo", "hfp", "sco", "a2dp"):
+        low = low.replace(token, " ")
+    for ch in "()-[]":
+        low = low.replace(ch, " ")
+    return " ".join(low.split()).strip()
+
+
+def _prefer_a2dp_over_hfp(
+    pa: "pyaudio.PyAudio",
+    dev_idx: Optional[int],
+    dev_name: str,
+) -> Tuple[Optional[int], str]:
+    """Never use a Bluetooth Hands-Free (HFP/SCO) output when a Stereo A2DP or non-HFP endpoint exists."""
+    if not is_bluetooth_hfp_name(dev_name):
+        return dev_idx, dev_name
+    base = _bt_device_base_name(dev_name)
+    best_cand: Optional[Tuple[int, int, str]] = None
+    try:
+        preferred_api = 0
+        for api_idx in range(pa.get_host_api_count()):
+            try:
+                if "mme" in pa.get_host_api_info_by_index(api_idx).get("name", "").lower():
+                    preferred_api = api_idx
+                    break
+            except Exception:
+                continue
+        for i in range(pa.get_device_count()):
+            try:
+                info = pa.get_device_info_by_index(i)
+                if int(info.get("maxOutputChannels", 0)) <= 0 or info.get("isLoopbackDevice", False):
+                    continue
+                cname = info.get("name", "").strip()
+                clow = cname.lower()
+                if any(mk in clow for mk in _MAPPER_KEYWORDS) or is_virtual_device_name(cname):
+                    continue
+                if is_bluetooth_hfp_name(cname):
+                    continue
+                cbase = _bt_device_base_name(cname)
+                api_penalty = 0 if int(info.get("hostApi", 0)) == preferred_api else 10
+                if base and (base == cbase or base in cbase or cbase in base):
+                    prio = 0 + api_penalty
+                elif is_bluetooth_device_name(cname):
+                    prio = 2 + api_penalty
+                else:
+                    prio = 5 + api_penalty
+                if best_cand is None or prio < best_cand[0]:
+                    best_cand = (prio, i, cname)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    if best_cand is not None:
+        logger.info("Avoiding BT Hands-Free endpoint '%s'; selecting Stereo '%s' (idx=%d)", dev_name, best_cand[2], best_cand[1])
+        return best_cand[1], best_cand[2]
+    return dev_idx, dev_name
+
+
 def normalize_device_name(name: str) -> str:
     """Normalize a device name so Loopback and Output endpoints of the same device can be matched."""
     s = (name or "").lower()
@@ -348,12 +407,17 @@ class AudioReceiver:
         port: int = AUDIO_PORT,
         output_device_index: Optional[object] = None,
         target_buffer_ms: float = 30.0,
+        auto_mode: bool = True,
         on_stats: Optional[Callable[[int], None]] = None,
         on_packet: Optional[Callable[[bytes, Tuple[str, int]], None]] = None,
     ):
         self._port = port
         self._device_index = output_device_index
+        self._follow_default_output: bool = (output_device_index is None)
+        self._last_win_endpoint_id: Optional[str] = None
+        self._last_endpoint_check_time: float = 0.0
         self._target_buffer_ms = max(10.0, min(200.0, float(target_buffer_ms)))
+        self._auto_mode: bool = bool(auto_mode)
         self._rx_eq_dsp = StereoFiveBandBiquadDSP(SAMPLE_RATE)
         self._on_stats = on_stats
         self._on_packet = on_packet
@@ -412,15 +476,22 @@ class AudioReceiver:
                 self._frame_duration_ms = duration_ms
         return self._frame_duration_ms
 
+    def _effective_target_ms(self) -> float:
+        target_ms = max(10.0, min(200.0, float(self._target_buffer_ms)))
+        if getattr(self, "_auto_mode", True) and getattr(self, "_is_bluetooth_output", False):
+            target_ms = max(60.0, min(180.0, target_ms))
+        return target_ms
+
     def _compute_buffer_packet_bounds(self) -> Tuple[int, int]:
         frame_ms = max(1.0, getattr(self, "_frame_duration_ms", 5.0))
-        target_ms = max(10.0, float(self._target_buffer_ms))
-        if getattr(self, "_is_bluetooth_output", False):
-            target_ms = max(60.0, min(180.0, target_ms))
+        target_ms = self._effective_target_ms()
         queue_cap = self._pcm_queue.maxlen or 128
         min_packets = max(2, min(queue_cap - 6, int(round(target_ms / frame_ms))))
         max_packets = max(min_packets + 4, min(queue_cap - 1, int(round((target_ms + 30.0) / frame_ms))))
         return min_packets, max_packets
+
+    def set_auto_mode(self, enabled: bool) -> None:
+        self._auto_mode = bool(enabled)
 
     def set_target_buffer_ms(self, target_ms: float) -> None:
         val = float(target_ms)
@@ -502,6 +573,7 @@ class AudioReceiver:
             dev_name = info.get("name", "")
         except Exception:
             pass
+        dev_idx, dev_name = _prefer_a2dp_over_hfp(self._pa, dev_idx, dev_name)
         is_bt = is_bluetooth_device_name(dev_name)
         frames_buf = max(1920, int(SAMPLE_RATE * 0.040)) if is_bt else max(480, int(SAMPLE_RATE * 0.020))
         stream, rate, ch, use_f32 = _open_pyaudio_output_with_fallback(
@@ -513,6 +585,13 @@ class AudioReceiver:
             self._dev_rate = rate
             self._dev_channels = ch
             self._use_float32 = use_f32
+            if sys.platform.startswith("win"):
+                try:
+                    from win_volume import get_default_output_device_id
+                    self._last_win_endpoint_id = get_default_output_device_id()
+                    self._last_endpoint_check_time = time.monotonic()
+                except Exception:
+                    pass
             if _SOXR_AVAILABLE and self._dev_rate != SAMPLE_RATE:
                 try:
                     self._resampler = soxr.ResampleStream(
@@ -531,7 +610,7 @@ class AudioReceiver:
         loss_pct = (self._lost_packets * 100.0 / total_pkts) if total_pkts > 0 else 0.0
         return {
             "buffer_ms": buf_ms,
-            "target_ms": float(self._target_buffer_ms),
+            "target_ms": self._effective_target_ms(),
             "codec": "Opus" if self._active_codec == CODEC_OPUS else "PCM16",
             "rx_pps": self._current_rx_pps,
             "underruns": self._underruns,
@@ -573,12 +652,20 @@ class AudioReceiver:
         if self._device_index == device_index:
             return
         self._device_index = device_index
+        self._follow_default_output = (device_index is None)
         if self._running:
             with self._lock:
                 self._close_audio_sink()
+                if self._pa is not None:
+                    try:
+                        self._pa.terminate()
+                    except Exception:
+                        pass
+                    self._pa = None
                 if not self._open_audio_sink():
                     logger.warning("Failed to open output device %s, falling back to default", device_index)
                     self._device_index = None
+                    self._follow_default_output = True
                     self._open_audio_sink()
 
     def start(self) -> bool:
@@ -747,6 +834,12 @@ class AudioReceiver:
                                     self.peak_level = float(np.max(np.abs(pcm_arr))) / 32768.0
                                 self._update_frame_duration_ms(pcm_bytes, ch)
                                 self._pcm_queue.append((pcm_bytes, ch))
+                                _, max_packets = self._compute_buffer_packet_bounds()
+                                while len(self._pcm_queue) > max_packets:
+                                    try:
+                                        self._pcm_queue.popleft()
+                                    except IndexError:
+                                        break
                                 self._queue_event.set()
 
                         if diff == 0:
@@ -886,8 +979,15 @@ class AudioReceiver:
                 try:
                     with self._lock:
                         self._close_audio_sink()
+                        if self._pa is not None:
+                            try:
+                                self._pa.terminate()
+                            except Exception:
+                                pass
+                            self._pa = None
                         if not self._open_audio_sink():
                             self._device_index = None
+                            self._follow_default_output = True
                             self._open_audio_sink()
                 except Exception as reopen_exc:
                     logger.debug("AudioReceiver reopen failed: %s", reopen_exc)
@@ -896,6 +996,42 @@ class AudioReceiver:
         """Dedicated audio playback thread consuming decoded audio frames smoothly."""
         while self._running:
             try:
+                now_ep = time.monotonic()
+                if (
+                    sys.platform.startswith("win")
+                    and self._follow_default_output
+                    and (now_ep - self._last_endpoint_check_time) >= 1.5
+                ):
+                    self._last_endpoint_check_time = now_ep
+                    try:
+                        from win_volume import get_default_output_device_id
+                        new_ep_id = get_default_output_device_id()
+                        if (
+                            new_ep_id is not None
+                            and self._last_win_endpoint_id is not None
+                            and new_ep_id != self._last_win_endpoint_id
+                        ):
+                            logger.info("Default Windows output endpoint changed — reopening AudioReceiver sink")
+                            with self._lock:
+                                self._close_audio_sink()
+                                if self._pa is not None:
+                                    try:
+                                        self._pa.terminate()
+                                    except Exception:
+                                        pass
+                                    self._pa = None
+                                self._open_audio_sink()
+                            while len(self._pcm_queue) > 4:
+                                try:
+                                    self._pcm_queue.popleft()
+                                except IndexError:
+                                    break
+                            self._is_prebuffering = True
+                            self._has_played_audio = False
+                            continue
+                    except Exception:
+                        pass
+
                 min_packets, max_packets = self._compute_buffer_packet_bounds()
                 if self._is_prebuffering:
                     self._queue_event.clear()

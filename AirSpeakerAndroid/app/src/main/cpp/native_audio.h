@@ -98,6 +98,7 @@ private:
     std::atomic<bool> mLowLatencyMode{true};
     std::atomic<bool> mEnableAudioEffects{false};
     std::atomic<bool> mBluetoothRouteActive{false};
+    std::atomic<bool> mOpenedBluetoothRoute{false};
     std::atomic<int32_t> mStreamSampleRate{48000};
     std::atomic<bool> mPartyRelayEnabled{false};
     std::mutex mPartyPeersMutex;

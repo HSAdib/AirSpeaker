@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.5.0")
+        self.assertEqual(version.APP_VERSION, "1.5.1")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2335,6 +2335,77 @@ class RegressionFixesTest(unittest.TestCase):
             self.assertNotIn("audiorelay", content, f"Legacy audiorelay string in {py_file.name}")
             self.assertNotIn("airspeaker_virtual_mic_name", content, f"Removed virtual mic constant in {py_file.name}")
         self.assertTrue(callable(virtual_device.wait_for_virtual_endpoint))
+
+    def test_audio_receiver_stall_trim_manual_slider_and_hfp_avoidance(self):
+        import threading
+        import audio_output
+        from protocol import build_silence_packet
+
+        # 1. Manual 10ms precision vs Auto BT 60ms floor
+        rx = audio_output.AudioReceiver(port=0, target_buffer_ms=10.0, auto_mode=False)
+        self.assertTrue(rx._follow_default_output)
+        rx._is_bluetooth_output = True
+        min_manual, max_manual = rx._compute_buffer_packet_bounds()
+        self.assertEqual(min_manual, 2)
+        self.assertAlmostEqual(rx.get_stats()["target_ms"], 10.0, places=2)
+
+        rx.set_auto_mode(True)
+        min_auto_bt, _ = rx._compute_buffer_packet_bounds()
+        self.assertGreaterEqual(min_auto_bt, 12)
+        self.assertAlmostEqual(rx.get_stats()["target_ms"], 60.0, places=2)
+
+        rx_pinned = audio_output.AudioReceiver(port=0, output_device_index=3, auto_mode=False)
+        self.assertFalse(rx_pinned._follow_default_output)
+
+        # 2. _rx_loop unconditionally trims _pcm_queue even when _play_loop is stalled
+        s_tmp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s_tmp.bind(("127.0.0.1", 0))
+        test_port = s_tmp.getsockname()[1]
+        s_tmp.close()
+
+        stall_gate = threading.Event()
+        rx_live = audio_output.AudioReceiver(port=test_port, target_buffer_ms=20.0, auto_mode=False)
+        rx_live._open_audio_sink = lambda: True
+        rx_live._close_audio_sink = lambda: None
+        rx_live._play_loop = lambda: stall_gate.wait(timeout=1.5)
+        self.assertTrue(rx_live.start())
+        try:
+            tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            for seq in range(1, 140):
+                tx.sendto(build_silence_packet(seq=seq), ("127.0.0.1", test_port))
+            tx.close()
+
+            deadline = time.monotonic() + 0.8
+            while time.monotonic() < deadline and rx_live._rx_packets < 100:
+                time.sleep(0.01)
+
+            _, max_pkts = rx_live._compute_buffer_packet_bounds()
+            self.assertLessEqual(len(rx_live._pcm_queue), max_pkts)
+        finally:
+            stall_gate.set()
+            rx_live.stop()
+
+        # 3. _prefer_a2dp_over_hfp avoids Bluetooth HFP when Stereo A2DP exists
+        class _FakePA:
+            def get_host_api_count(self):
+                return 1
+            def get_host_api_info_by_index(self, _idx):
+                return {"name": "MME"}
+            def get_device_count(self):
+                return 3
+            def get_device_info_by_index(self, idx):
+                devs = {
+                    0: {"name": "Realtek Speakers", "maxOutputChannels": 2, "isLoopbackDevice": False, "hostApi": 0},
+                    1: {"name": "Galaxy Buds2 Pro Hands-Free AG Audio", "maxOutputChannels": 1, "isLoopbackDevice": False, "hostApi": 0},
+                    2: {"name": "Headphones (Galaxy Buds2 Pro Stereo)", "maxOutputChannels": 2, "isLoopbackDevice": False, "hostApi": 0},
+                }
+                return devs[idx]
+
+        chosen_idx, chosen_name = audio_output._prefer_a2dp_over_hfp(
+            _FakePA(), 1, "Galaxy Buds2 Pro Hands-Free AG Audio"
+        )
+        self.assertEqual(chosen_idx, 2)
+        self.assertIn("Stereo", chosen_name)
 
 
 def main() -> None:

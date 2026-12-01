@@ -908,7 +908,7 @@ void testBluetoothLargeBurstNoStarvation() {
 
 void testBluetoothReorderHoldNoFalseLoss() {
     JitterBuffer jb;
-    jb.setTargetBufferMs(30.0f);
+    jb.setTargetBufferMs(90.0f);
     jb.onRouteChanged(/*isBluetooth=*/true, /*burstFrames=*/960);
 
     // Feed 24 sequential 5ms packets (0..23) to exit prebuffering and fill ring buffer
@@ -919,13 +919,14 @@ void testBluetoothReorderHoldNoFalseLoss() {
     jb.processPacketsForTest();
 
     std::vector<int16_t> pcm;
-    // Drain packets 0..19 while keeping ring buffer above urgentDecodeFrames (1440 frames)
+    // Drain packets 0..15 (3840 frames) so remaining packets 16..23 fill the 1920-frame BT ring (> 1440)
+    const size_t drainCounts[3] = {1200, 1200, 1440};
     for (int step = 0; step < 3; ++step) {
-        size_t got = pullFrames(jb, pcm, 1200);
-        TEST_ASSERT(got == 1200, "Expected 1200 frames during steady drain");
+        size_t got = pullFrames(jb, pcm, drainCounts[step]);
+        TEST_ASSERT(got == drainCounts[step], "Expected steady BT drain");
         jb.processPacketsForTest();
     }
-    // Now packets 0..23 have been decoded (mExpectedSeq == 24) and ring has ~2160 frames (> 1440)
+    // Now packets 0..23 have been decoded (mExpectedSeq == 24) and ring holds 1920 frames (> 1440)
     TEST_ASSERT(jb.getRingOccupiedFramesForTest() > 1440,
                 "Ring buffer must remain above urgentDecodeFrames before reorder hold test");
 
@@ -986,6 +987,91 @@ void testJitterBufferStartOrderAndFastPps() {
     TEST_PASS("testJitterBufferStartOrderAndFastPps");
 }
 
+void testManual10msTargetPrecision() {
+    JitterBuffer jb;
+    jb.setAutoMode(false);
+    jb.setTargetBufferMs(10.0f);
+    // Simulate a one-time 960-frame callback followed by 240-frame callbacks (must decay, never latch)
+    jb.observeCallbackFrames(960);
+    for (int i = 0; i < 6; ++i) {
+        jb.observeCallbackFrames(240);
+    }
+
+    // Even with a fresh 960-frame burst, manual 10ms mode must stay at 10.0ms (never inflated to 50ms)
+    jb.observeCallbackFrames(960);
+    for (uint32_t seq = 0; seq < 20; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(4000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    JitterStatsSnapshot stats = jb.getStatsSnapshot();
+    TEST_ASSERT(std::fabs(stats.targetMs - 10.0f) < 0.01f,
+                "Manual 10ms target must never be silently clamped to 50ms");
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() <= 480,
+                "Manual 10ms mode must keep ring occupancy <= 10ms (480 frames)");
+    TEST_ASSERT(stats.bufferMs <= 20.0f,
+                "Manual 10ms mode must keep total queued buffer around ~10-15ms");
+
+    // Bluetooth + Manual mode must also honor exact 10ms target
+    jb.setBluetoothMode(true);
+    jb.processPacketsForTest();
+    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 10.0f) < 0.01f,
+                "Manual mode on Bluetooth must honor exact 10ms target");
+
+    // Auto mode on Bluetooth uses the 60ms adaptive floor
+    jb.setAutoMode(true);
+    jb.setTargetBufferMs(20.0f);
+    jb.processPacketsForTest();
+    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 60.0f) < 0.01f,
+                "Auto mode on Bluetooth must use 60ms adaptive floor");
+
+    TEST_PASS("testManual10msTargetPrecision");
+}
+
+void testBluetoothStallDriftTrimming() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(true);
+    jb.setAutoMode(true);
+    jb.setTargetBufferMs(30.0f);
+    jb.onRouteChanged(/*isBluetooth=*/true, /*burstFrames=*/960);
+
+    // Feed 14 packets (70ms) so prebuffering exits and fills BT lowWaterFrames
+    for (uint32_t seq = 0; seq < 14; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(5000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    const size_t stalledRingFrames = jb.getRingOccupiedFramesForTest();
+    TEST_ASSERT(stalledRingFrames >= 960, "BT playback must fill ring before simulated stall");
+
+    // Simulate sink stall (drain ZERO frames) while flooding 220 packets (1100ms)
+    for (uint32_t seq = 14; seq < 234; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(5000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    JitterStatsSnapshot stats = jb.getStatsSnapshot();
+    TEST_ASSERT(stats.intentionalDriftDrops > 150,
+                "Unconditional drift trimming must discard stale packets during BT stall");
+    TEST_ASSERT(stats.bufferMs <= 110.0f,
+                "BT stall queue must stay near target (~60-95ms), never >1000-2000ms");
+
+    // Drain ring, push live packets, and verify playout resumes live without >2000ms backlog
+    std::vector<int16_t> pcm;
+    pullFrames(jb, pcm, stalledRingFrames);
+    for (uint32_t seq = 234; seq < 250; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(5000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    TEST_ASSERT(jb.getStatsSnapshot().bufferMs <= 110.0f,
+                "Post-stall BT resume must stay live without stale backlog");
+
+    TEST_PASS("testBluetoothStallDriftTrimming");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -995,6 +1081,8 @@ void runJitterBufferTests() {
     testBluetoothLargeBurstNoStarvation();
     testBluetoothReorderHoldNoFalseLoss();
     testJitterBufferStartOrderAndFastPps();
+    testManual10msTargetPrecision();
+    testBluetoothStallDriftTrimming();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

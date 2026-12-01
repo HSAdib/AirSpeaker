@@ -156,6 +156,10 @@ class AudioStreamService : Service() {
     private var mediaProjectionCallback: MediaProjection.Callback? = null
     private val serviceHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val debouncedRouteSyncRunnable = Runnable { syncBluetoothRouteToNative(force = false) }
+    private fun scheduleDebouncedRouteSync(delayMs: Long = 250L) {
+        serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
+        serviceHandler.postDelayed(debouncedRouteSyncRunnable, delayMs)
+    }
 
     private fun loadSavedEqIntoNative() {
         try {
@@ -211,18 +215,16 @@ class AudioStreamService : Service() {
     private var audioTrackThread: Thread? = null
     @Volatile private var audioTrackRunning = false
 
-    private fun shouldUseAudioTrack(btConnected: Boolean = isBluetoothRouteActive): Boolean {
-        val userAudioTrack = (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects
-        return userAudioTrack || btConnected
+    private fun shouldUseAudioTrack(@Suppress("UNUSED_PARAMETER") btConnected: Boolean = isBluetoothRouteActive): Boolean {
+        return (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
         val framesPerBlock = if (btActive) 960 else 480 // 20ms for BT A2DP/BLE, 10ms for wired/speaker
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
-        val targetMs = if (btActive) 80 else 40
-        val targetBufSize = (sampleRate * 4 * targetMs) / 1000
-        val bufSize = maxOf(minBufSize * 2, targetBufSize)
+        val targetBufSize = (sampleRate * 4 * (if (btActive) 60 else 30)) / 1000
+        val bufSize = maxOf(minBufSize, targetBufSize)
 
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
@@ -241,7 +243,9 @@ class AudioStreamService : Service() {
             .setBufferSizeInBytes(bufSize)
             .setTransferMode(AudioTrack.MODE_STREAM)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+            builder.setPerformanceMode(
+                if (btActive) AudioTrack.PERFORMANCE_MODE_NONE else AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+            )
         }
         val track = builder.build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
@@ -253,8 +257,7 @@ class AudioStreamService : Service() {
                 val newId = router?.routedDevice?.id ?: -1
                 if (newId != -1 && newId != lastRoutedDeviceId) {
                     lastRoutedDeviceId = newId
-                    serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
-                    serviceHandler.postDelayed(debouncedRouteSyncRunnable, 120L)
+                    scheduleDebouncedRouteSync(250L)
                 }
             }, serviceHandler)
         }
@@ -288,16 +291,15 @@ class AudioStreamService : Service() {
                         audioTrackInstance = track
                     }
 
-                    // Wait briefly for decoded PCM frames before calling track.play()
-                    // Cap wait threshold at minOf(framesPerBlock, 480) so wired/BT transitions can never deadlock
-                    val readyThresholdFrames = minOf(framesPerBlock, 480).toLong()
+                    // Wait for a full decoded block before starting AudioTrack to prevent initial zero-fill bursts
+                    val readyThresholdFrames = framesPerBlock.toLong()
                     var waitedMs = 0L
                     while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         val adv = AudioNative.getAdvancedStats()
                         if (adv.pcmRingAvailableFrames >= readyThresholdFrames) {
                             break
                         }
-                        if (adv.pcmRingAvailableFrames > 0L && waitedMs >= 150L) {
+                        if (adv.pcmRingAvailableFrames > 0L && waitedMs >= 200L) {
                             break
                         }
                         Thread.sleep(5)
@@ -321,7 +323,25 @@ class AudioStreamService : Service() {
                             Thread.sleep(10)
                             continue
                         }
-                        // Always read directly from native engine (zero-fills cleanly on underrun; zero extra JNI/mutex overhead)
+                        // Ensure we do not drain the ring faster than real time with zero-filled silence bursts during prebuffering
+                        var waitMs = 0L
+                        while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
+                            val avail = AudioNative.getAdvancedStats().pcmRingAvailableFrames
+                            if (avail >= readyThresholdFrames) {
+                                break
+                            }
+                            if (avail > 0L && waitMs >= 25L) {
+                                break
+                            }
+                            if (avail == 0L) {
+                                needsFadeIn = true
+                            }
+                            Thread.sleep(5)
+                            waitMs += 5L
+                        }
+                        if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming || Thread.currentThread().isInterrupted) {
+                            break
+                        }
                         val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered > 0) {
                             if (needsFadeIn) {
@@ -493,7 +513,8 @@ class AudioStreamService : Service() {
         val wantAudioTrack = shouldUseAudioTrack(btConnected)
         isBluetoothRouteActive = btConnected
         activeBackendLabel = when {
-            btConnected -> "BT • AudioTrack"
+            btConnected && wantAudioTrack -> "BT • AudioTrack"
+            btConnected -> "BT • Oboe"
             wantAudioTrack -> "AudioTrack"
             else -> "Oboe"
         }
@@ -519,7 +540,7 @@ class AudioStreamService : Service() {
                 } else {
                     stopAudioTrackOutput()
                     if (AudioNative.isNativeLoaded) {
-                        AudioNative.nativeOnAudioRouteChanged(false)
+                        AudioNative.nativeOnAudioRouteChanged(btConnected)
                         AudioNative.nativeSetUseExternalOutput(false)
                     }
                 }
@@ -541,9 +562,7 @@ class AudioStreamService : Service() {
                 pausedByHeadset = false
                 applyEffectiveMuteAndGain()
             }
-            // Pass force=false so the 700ms retry only acts if the route wasn't already switched at 150ms
-            serviceHandler.postDelayed({ syncBluetoothRouteToNative(force = false) }, 150L)
-            serviceHandler.postDelayed({ syncBluetoothRouteToNative(force = false) }, 700L)
+            scheduleDebouncedRouteSync(250L)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
@@ -553,7 +572,7 @@ class AudioStreamService : Service() {
                 applyEffectiveMuteAndGain()
                 notifyStateChanged()
             }
-            serviceHandler.postDelayed({ syncBluetoothRouteToNative(force = false) }, 150L)
+            scheduleDebouncedRouteSync(250L)
         }
     }
 
@@ -579,9 +598,7 @@ class AudioStreamService : Service() {
                 "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED",
                 "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED" -> {
                     Log.i(TAG, "Bluetooth A2DP/LE Audio connection state changed")
-                    serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
-                    serviceHandler.postDelayed(debouncedRouteSyncRunnable, 200L)
-                    serviceHandler.postDelayed({ syncBluetoothRouteToNative(force = false) }, 800L)
+                    scheduleDebouncedRouteSync(250L)
                 }
             }
         }
@@ -730,7 +747,8 @@ class AudioStreamService : Service() {
         lastReportedBtRoute = btConnected
         val needTrack = shouldUseAudioTrack(btConnected)
         activeBackendLabel = when {
-            btConnected -> "BT • AudioTrack"
+            btConnected && needTrack -> "BT • AudioTrack"
+            btConnected -> "BT • Oboe"
             needTrack -> "AudioTrack"
             else -> "Oboe"
         }

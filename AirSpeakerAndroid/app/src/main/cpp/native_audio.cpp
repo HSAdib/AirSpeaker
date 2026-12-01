@@ -208,7 +208,7 @@ bool NativeAudioEngine::openOboeStream() {
 
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
-        int32_t targetStreamFrames = btActive ? std::max(burst * 4, 3840) : std::max(burst * 2, 480);
+        int32_t targetStreamFrames = btActive ? std::max(burst * 2, 1920) : std::max(burst * 2, 480);
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }
@@ -216,6 +216,7 @@ bool NativeAudioEngine::openOboeStream() {
         int32_t actualSr = mAudioStream->getSampleRate();
         int32_t resolvedSr = actualSr > 0 ? actualSr : 48000;
         mStreamSampleRate.store(resolvedSr, std::memory_order_relaxed);
+        mOpenedBluetoothRoute.store(btActive, std::memory_order_release);
         recomputeEqualizerForSampleRate(resolvedSr);
         mJitterBuffer.onRouteChanged(btActive, burst);
 
@@ -231,15 +232,9 @@ bool NativeAudioEngine::openOboeStream() {
         return true;
     };
 
-    if (btActive) {
-        if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None, oboe::AudioApi::OpenSLES)) {
-            return true;
-        }
-        return tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::None, oboe::AudioApi::Unspecified);
-    }
-
     // Never use SharingMode::Exclusive (silent MMAP bug on Android 14-17 HALs & breaks MIX_WITH_OTHERS).
-    if (mLowLatencyMode.load(std::memory_order_relaxed)) {
+    // For Bluetooth, try AAudio (Unspecified) with PerformanceMode::None first before falling back to OpenSLES.
+    if (!btActive && mLowLatencyMode.load(std::memory_order_relaxed)) {
         if (tryOpen(oboe::SharingMode::Shared, oboe::PerformanceMode::LowLatency, oboe::AudioApi::Unspecified)) {
             return true;
         }
@@ -680,11 +675,24 @@ void NativeAudioEngine::setBluetoothRouteActive(bool isBluetooth, bool forceReop
         }
         return;
     }
-    if ((prev != isBluetooth || forceReopen) && mIsRunning.load(std::memory_order_acquire)) {
-        LOGI("Audio route changed (bluetooth=%d, force=%d) — reopening Oboe stream",
-             static_cast<int>(isBluetooth), static_cast<int>(forceReopen));
-        scheduleStreamReopen();
+    if (!mIsRunning.load(std::memory_order_acquire)) {
+        return;
     }
+    // Avoid force-closing/reopening Oboe when AudioStreamService fires redundant route callbacks
+    if (prev == isBluetooth && !forceReopen) {
+        return;
+    }
+    // If Oboe's own onErrorAfterClose already kicked off a reopen, only reopen again if it already
+    // opened with the stale Bluetooth flag.
+    if (mReopenPending.load(std::memory_order_acquire) &&
+        mOpenedBluetoothRoute.load(std::memory_order_acquire) == isBluetooth) {
+        LOGI("Bluetooth route updated (%d) while Oboe reopen already pending — skipping redundant reopen",
+             static_cast<int>(isBluetooth));
+        return;
+    }
+    LOGI("Audio route changed (bluetooth=%d, force=%d) — reopening Oboe stream",
+         static_cast<int>(isBluetooth), static_cast<int>(forceReopen));
+    scheduleStreamReopen();
 }
 
 bool NativeAudioEngine::isBluetoothRouteActive() const {
