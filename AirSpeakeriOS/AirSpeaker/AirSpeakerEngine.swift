@@ -1004,7 +1004,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 }
                 try session.setCategory(.playAndRecord, mode: .default, options: options)
             } else {
-                var options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP]
+                var options: AVAudioSession.CategoryOptions = []
                 if exclusiveAudioMode == "MIX_WITH_OTHERS" {
                     options.insert(.mixWithOthers)
                 }
@@ -2946,7 +2946,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6.0
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.2"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3.3"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
         request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")

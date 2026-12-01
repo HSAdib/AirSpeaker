@@ -75,9 +75,10 @@ bool NativeAudioEngine::start(int audio_port, bool useExternalOutput) {
         }
     } else {
         mStreamSampleRate.store(48000, std::memory_order_relaxed);
-        mJitterBuffer.onRouteChanged(mBluetoothRouteActive.load(std::memory_order_acquire), 480);
+        const bool isBt = mBluetoothRouteActive.load(std::memory_order_acquire);
+        mJitterBuffer.onRouteChanged(isBt, isBt ? 960 : 480);
         LOGI("Starting NativeAudioEngine in external AudioTrack output mode (bt=%d)",
-             static_cast<int>(mBluetoothRouteActive.load(std::memory_order_acquire)));
+             static_cast<int>(isBt));
     }
 
     mAudioEqMix = 0.0;
@@ -521,7 +522,8 @@ void NativeAudioEngine::setUseExternalOutput(bool useExternal) {
         stopAndCloseOboeStream();
         mEqResetPending.store(true, std::memory_order_release);
         mStreamSampleRate.store(48000, std::memory_order_relaxed);
-        mJitterBuffer.onRouteChanged(mBluetoothRouteActive.load(std::memory_order_acquire), 480);
+        const bool isBt = mBluetoothRouteActive.load(std::memory_order_acquire);
+        mJitterBuffer.onRouteChanged(isBt, isBt ? 960 : 480);
         LOGI("Switched live output backend -> External Android AudioTrack");
     } else {
         mEqResetPending.store(true, std::memory_order_release);
@@ -660,7 +662,7 @@ void NativeAudioEngine::setBluetoothRouteActive(bool isBluetooth, bool forceReop
     mJitterBuffer.setBluetoothMode(isBluetooth);
     if (mUseExternalOutput.load(std::memory_order_acquire)) {
         if (prev != isBluetooth || forceReopen) {
-            mJitterBuffer.onRouteChanged(isBluetooth, 480);
+            mJitterBuffer.onRouteChanged(isBluetooth, isBluetooth ? 960 : 480);
         }
         return;
     }

@@ -262,7 +262,9 @@ def main() -> None:
                 try:
                     import ctypes
                     lib = ctypes.CDLL(str(DEST))
-                    ver = lib.opus_get_version_string()
+                    lib.opus_get_version_string.restype = ctypes.c_char_p
+                    ver_bytes = lib.opus_get_version_string()
+                    ver = ver_bytes.decode("utf-8", errors="replace") if ver_bytes else "unknown"
                     log(f"Opus DLL loaded OK. Version: {ver}")
                 except Exception as exc:
                     log(f"WARNING: DLL loaded but version check failed: {exc}")

@@ -284,11 +284,11 @@ class ControlChannel(
                                 val myLocalIps = getLocalIpv4Addresses()
                                 val addressedToThisHost = targetHostIp.isEmpty() || myLocalIps.contains(targetHostIp) || targetHostIp == "255.255.255.255"
 
-                                if (isHostingOrExtendingParty || AudioNative.nativeIsPartyRelay()) {
+                                if (isHostingOrExtendingParty || (AudioNative.isNativeLoaded && AudioNative.nativeIsPartyRelay())) {
                                     if (wantsJoin && !isHost && addressedToThisHost) {
                                         partyPeerLastSeen[senderIp] = android.os.SystemClock.elapsedRealtime()
                                         if (partyPeerIps.add(senderIp)) {
-                                            AudioNative.nativeSetPartyPeers(partyPeerIps.toTypedArray())
+                                            AudioNative.safeSetPartyPeers(partyPeerIps.toTypedArray())
                                             onPartyHostDiscovered?.invoke()
                                             onPartyPeerJoined?.invoke(senderIp)
                                             Log.i(TAG, "Party Mode: registered downstream peer $senderIp (total=${partyPeerIps.size})")
@@ -296,7 +296,7 @@ class ControlChannel(
                                     } else if (explicitLeave && addressedToThisHost) {
                                         partyPeerLastSeen.remove(senderIp)
                                         if (partyPeerIps.remove(senderIp)) {
-                                            AudioNative.nativeSetPartyPeers(partyPeerIps.toTypedArray())
+                                            AudioNative.safeSetPartyPeers(partyPeerIps.toTypedArray())
                                             onPartyHostDiscovered?.invoke()
                                             Log.i(TAG, "Party Mode: removed downstream peer $senderIp (total=${partyPeerIps.size})")
                                         }
@@ -446,7 +446,9 @@ class ControlChannel(
                     sel?.let { unicastTargets.add(it) }
                     activePcIp?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
                     lastKnownPcIp?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
-                    AudioNative.nativeGetSenderIp()?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
+                    if (AudioNative.isNativeLoaded) {
+                        AudioNative.nativeGetSenderIp()?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
+                    }
                     if (isPartyJoinerActive || Companion.isPartyJoinerActive) {
                         joinedPartyHostIp?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
                     }
@@ -710,7 +712,7 @@ class ControlChannel(
             }
 
             if (changed) {
-                AudioNative.nativeSetPartyPeers(partyPeerIps.toTypedArray())
+                AudioNative.safeSetPartyPeers(partyPeerIps.toTypedArray())
                 onPartyHostDiscovered?.invoke()
             }
         }
@@ -903,7 +905,9 @@ class ControlChannel(
                     sel?.let { unicastTargets.add(it) }
                     targetPcIp?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
                     lastKnownPcIp?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
-                    AudioNative.nativeGetSenderIp()?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
+                    if (AudioNative.isNativeLoaded) {
+                        AudioNative.nativeGetSenderIp()?.takeIf { !isOwnLocalIp(it) }?.let { unicastTargets.add(it) }
+                    }
 
                     for (target in unicastTargets) {
                         try {

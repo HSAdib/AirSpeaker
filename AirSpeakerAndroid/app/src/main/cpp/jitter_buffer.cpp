@@ -75,6 +75,7 @@ void JitterBuffer::reset() {
     mHasPlayedAudio = false;
     mExpectedSeq = 0;
     mConsecutiveLosses = 0;
+    mCrossfadeNextFrame = false;
     mLastFrameSamplesPerCh = 240;
     mPacketDurationMs.store(5.0f, std::memory_order_relaxed);
     std::fill(mLastValidFrame.begin(), mLastValidFrame.end(), 0);
@@ -279,19 +280,22 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         : 48000;
     const size_t obsFrames = mObservedCallbackFrames.load(std::memory_order_relaxed);
 
-    // CRITICAL BLUETOOTH FIX:
-    // Bluetooth A2DP callbacks request 960..2880+ frames per burst.
-    // Keep ring buffer high enough (>= 2x observed callback burst + headroom) so onAudioReady NEVER starves.
-    const size_t baseLowWaterFrames = btMode ? ((sampleRate * 80) / 1000) : ((sampleRate * 15) / 1000);
+    // Keep ring buffer high enough for the observed callback burst while leaving
+    // headroom in mPacketMap for Wi-Fi + Bluetooth 2.4GHz coexistence reordering.
+    const size_t baseLowWaterFrames = btMode ? ((sampleRate * 40) / 1000) : ((sampleRate * 15) / 1000);
     const size_t burstSafeFrames = (obsFrames * 2) + (btMode ? 480 : 240);
     const size_t lowWaterFrames = std::clamp<size_t>(
         std::max(baseLowWaterFrames, burstSafeFrames),
         480,
         PcmRingBuffer::CAPACITY_FRAMES / 2
     );
+    const size_t urgentDecodeFrames = btMode
+        ? std::max<size_t>(obsFrames + 480, 960)
+        : std::max<size_t>(obsFrames + 240, 480);
+
     const float lowWaterMs = (static_cast<float>(lowWaterFrames) * 1000.0f) / static_cast<float>(sampleRate);
     const float minEffectiveTarget = btMode
-        ? std::max(110.0f, lowWaterMs + 40.0f)
+        ? std::max(85.0f, lowWaterMs + 35.0f)
         : std::max(10.0f, lowWaterMs + 5.0f);
     const float effectiveTargetMs = std::clamp(std::max(mLocalTargetBufferMs, minEffectiveTarget), 10.0f, 200.0f);
 
@@ -347,6 +351,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 mPacketMap.erase(oldest);
                 mQueuedPacketCount.store(mPacketMap.size(), std::memory_order_relaxed);
                 mIntentionalDriftDrops.fetch_add(1, std::memory_order_relaxed);
+                mCrossfadeNextFrame = true;
             }
         }
 
@@ -439,8 +444,8 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 }
             }
 
-            // Stereo-coherent crossfade on recovery from loss
-            if (mConsecutiveLosses > 0 && total_frames > 0 && !mLastValidFrame.empty()) {
+            // Stereo-coherent crossfade on recovery from loss or drift trim
+            if ((mConsecutiveLosses > 0 || mCrossfadeNextFrame) && total_frames > 0 && !mLastValidFrame.empty()) {
                 int fade_frames = std::min({32, total_frames, static_cast<int>(mLastValidFrame.size() / 2)});
                 if (fade_frames > 0) {
                     size_t tailOffset = mLastValidFrame.size() - static_cast<size_t>(fade_frames * 2);
@@ -455,6 +460,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                     }
                 }
             }
+            mCrossfadeNextFrame = false;
 
             if (total_frames > 0) {
                 mLastValidFrame.assign(decoded_buf, decoded_buf + total_frames * 2);
@@ -466,6 +472,22 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             mExpectedSeq++;
             mWorkerExpectedSeq.store(static_cast<uint32_t>(mExpectedSeq), std::memory_order_relaxed);
         } else {
+            // Reorder hold: if the PCM ring buffer still has ample audio above urgentDecodeFrames,
+            // wait for delayed Wi-Fi/BT-coexistence packets instead of falsely declaring loss and firing PLC.
+            size_t ringNowFrames = mPcmRingBuffer.getOccupiedFrames();
+            size_t mapCountNow = 0;
+            uint64_t aheadSpan = 0;
+            {
+                std::lock_guard<std::mutex> lock(mPacketMutex);
+                mapCountNow = mPacketMap.size();
+                if (!mPacketMap.empty() && mPacketMap.rbegin()->first > mExpectedSeq) {
+                    aheadSpan = mPacketMap.rbegin()->first - mExpectedSeq;
+                }
+            }
+            if (ringNowFrames > urgentDecodeFrames && aheadSpan < 12 && mapCountNow < 16) {
+                break;
+            }
+
             // Gap detected: frame mExpectedSeq is missing
             mLostCount.fetch_add(1, std::memory_order_relaxed);
 

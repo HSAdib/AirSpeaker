@@ -662,29 +662,32 @@ class AudioCapture:
 
             chunk = max(64, (self._in_rate * self._frame_ms) // 1000)
             self._stream = None
-            for fmt in (pyaudio.paFloat32, pyaudio.paInt16):
-                open_kwargs = dict(
-                    format=fmt,
-                    channels=self._in_channels,
-                    rate=self._in_rate,
-                    input=True,
-                    input_device_index=self._device_index,
-                    frames_per_buffer=chunk,
-                    stream_callback=self._callback,
-                )
-                try:
-                    self._stream = self._pa.open(**open_kwargs)
-                    self._in_format = fmt
+            for fpb in (chunk, 0):
+                for fmt in (pyaudio.paFloat32, pyaudio.paInt16):
+                    open_kwargs = dict(
+                        format=fmt,
+                        channels=self._in_channels,
+                        rate=self._in_rate,
+                        input=True,
+                        input_device_index=self._device_index,
+                        frames_per_buffer=fpb,
+                        stream_callback=self._callback,
+                    )
+                    try:
+                        self._stream = self._pa.open(**open_kwargs)
+                        self._in_format = fmt
+                        break
+                    except Exception:
+                        if hasattr(self._pa, "get_default_wasapi_loopback"):
+                            try:
+                                open_kwargs["as_loopback"] = True
+                                self._stream = self._pa.open(**open_kwargs)
+                                self._in_format = fmt
+                                break
+                            except Exception:
+                                continue
+                if self._stream is not None:
                     break
-                except Exception:
-                    if hasattr(self._pa, "get_default_wasapi_loopback"):
-                        try:
-                            open_kwargs["as_loopback"] = True
-                            self._stream = self._pa.open(**open_kwargs)
-                            self._in_format = fmt
-                            break
-                        except Exception:
-                            continue
 
             if self._stream is None:
                 raise RuntimeError(f"Could not open audio capture device {self._device_index}")

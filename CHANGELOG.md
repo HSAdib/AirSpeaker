@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.3] - 2026-12-01
+### Fixed
+- **Windows CI Hang & Workflow Hardening**:
+  - Mocked hardware audio sinks in UDP receiver tests and skipped real WASAPI loopback opens on headless CI in `verify_pc.py`, added a 60-second `faulthandler` watchdog and flushed output, fixed `opus_get_version_string` `restype = ctypes.c_char_p` in `get_opus.py`, and added job timeouts + `PYTHONUNBUFFERED=1` in `build_apple.yml`.
+- **Android Bluetooth Audio & Reorder-Hold Jitter Buffer**:
+  - Upgraded `JitterBuffer::processPackets()` with a reorder-hold check (preventing false packet loss and PLC glitches during 2.4 GHz Wi-Fi/BT coexistence delays), `40 ms` BT low-water / `85 ms` target floor, and crossfaded drift trims (`mCrossfadeNextFrame`), plus `testBluetoothReorderHoldNoFalseLoss()`.
+  - Updated `AudioStreamService.kt` to filter media Bluetooth routes (`isBluetoothMediaDeviceType`, excluding call-only `TYPE_BLUETOOTH_SCO`), use `20 ms` (`960`-frame) BT `AudioTrack` blocks, wait for decoded PCM before `track.play()`, prevent overlapping `AudioTrack` threads via `audioTrackGeneration`, and guard all `AudioNative` JNI calls.
+- **iOS Bluetooth `AVAudioSession` Fix**:
+  - Removed invalid `.allowBluetoothA2DP` option from `.playback` category in `AirSpeakerEngine.setupAudioSession()` (preventing `OSStatus -50` from aborting sample rate, IO buffer duration, and `setActive(true)`).
+- **PC Bluetooth Playback & Capture**:
+  - Expanded Bluetooth endpoint keyword detection in `audio_output.py`, sized BT output sink buffers to `40 ms`, added a 4-packet wrap-safe sequence reorder map in `_rx_loop()`, coalesced `5 ms` frames into `20 ms` BT writes in `_play_loop()`, and added `frames_per_buffer=0` fallback in `audio_capture.py`.
+
 ## [1.3.2] - 2026-11-30
 ### Fixed
 - **Android EQ & Service Thread Safety**:

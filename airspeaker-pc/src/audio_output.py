@@ -76,15 +76,11 @@ _BT_HFP_KEYWORDS = (
 )
 
 _BT_KEYWORDS = (
-    "bluetooth",
-    "a2dp",
-    "bth",
-    "bluez",
-    "airpods",
-    "galaxy buds",
-    "earbuds",
-    "wf-1000",
-    "wh-1000",
+    "bluetooth", "a2dp", "bth", "bluez", "airpods", "galaxy buds", "earbuds",
+    "wf-1000", "wh-1000", "wh-ch", "soundcore", "qcy", "jbl", "bose", "beats",
+    "anker", "edifier", "marshall", "jabra", "skullcandy", "oneplus buds",
+    "redmi buds", "realme buds", "nothing ear", "oraimo", "boat ", "baseus",
+    "tws", "wireless", " stereo)",
 )
 
 
@@ -383,6 +379,8 @@ class AudioReceiver:
         self._has_played_audio = False
         self._last_rx_time = 0.0
         self._last_seq: Optional[int] = None
+        self._expected_seq: Optional[int] = None
+        self._reorder_map: Dict[int, Tuple[bytes, int]] = {}
         self._last_sender_ip: str = ""
         self._conceal_count: int = 0
         self._last_valid_frame = b"\x00" * 960
@@ -498,18 +496,19 @@ class AudioReceiver:
             self._pa = pyaudio.PyAudio()
 
         dev_idx = self._device_index if isinstance(self._device_index, int) else None
-        frames_buf = max(480, int(SAMPLE_RATE * 0.020))
+        dev_name = ""
+        try:
+            info = self._pa.get_device_info_by_index(dev_idx) if dev_idx is not None else self._pa.get_default_output_device_info()
+            dev_name = info.get("name", "")
+        except Exception:
+            pass
+        is_bt = is_bluetooth_device_name(dev_name)
+        frames_buf = max(1920, int(SAMPLE_RATE * 0.040)) if is_bt else max(480, int(SAMPLE_RATE * 0.020))
         stream, rate, ch, use_f32 = _open_pyaudio_output_with_fallback(
             self._pa, dev_idx, SAMPLE_RATE, CHANNELS, frames_buf
         )
         if stream is not None:
-            dev_name = ""
-            try:
-                info = self._pa.get_device_info_by_index(dev_idx) if dev_idx is not None else self._pa.get_default_output_device_info()
-                dev_name = info.get("name", "")
-            except Exception:
-                pass
-            self._is_bluetooth_output = is_bluetooth_device_name(dev_name)
+            self._is_bluetooth_output = is_bt
             self._stream = stream
             self._dev_rate = rate
             self._dev_channels = ch
@@ -611,6 +610,9 @@ class AudioReceiver:
             self._is_prebuffering = True
             self._has_played_audio = False
             self._last_rx_time = 0.0
+            self._last_seq = None
+            self._expected_seq = None
+            self._reorder_map.clear()
             self._last_valid_frame = b"\x00" * 960
             self._pcm_queue.clear()
             self._pps_count = 0
@@ -659,6 +661,9 @@ class AudioReceiver:
             self._opus_decoder.destroy()
             self._opus_decoder = None
         self._pcm_queue.clear()
+        self._reorder_map.clear()
+        self._expected_seq = None
+        self._last_seq = None
         self.peak_level = 0.0
         if self._on_stats:
             try:
@@ -688,21 +693,26 @@ class AudioReceiver:
                     seq = header["seq"]
                     sender_ip = addr[0]
                     now_rx = time.monotonic()
-                    if (now_rx - self._last_rx_time) > 2.5 or (
-                        self._last_seq is not None and 30 < self._last_seq < 0xFFFE0000 and seq < 15
+                    if (
+                        sender_ip != self._last_sender_ip
+                        or (now_rx - self._last_rx_time) > 2.5
+                        or (self._expected_seq is not None and 30 < self._expected_seq < 0xFFFE0000 and seq < 15)
                     ):
                         self._last_seq = None
+                        self._expected_seq = seq
+                        self._reorder_map.clear()
                         self._has_played_audio = False
-                    if sender_ip == self._last_sender_ip and self._last_seq is not None:
-                        diff = (self._last_seq - seq) & 0xFFFFFFFF
-                        if seq == self._last_seq or (0 < diff < 1000):
-                            self._late_packets += 1
-                            continue
-                        fwd_diff = (seq - self._last_seq) & 0xFFFFFFFF
-                        if 1 < fwd_diff < 1000:
-                            self._lost_packets += (fwd_diff - 1)
-                    self._last_seq = seq
                     self._last_sender_ip = sender_ip
+
+                    if self._expected_seq is None:
+                        self._expected_seq = seq
+
+                    diff = (seq - self._expected_seq) & 0xFFFFFFFF
+                    if diff >= 0x80000000:
+                        diff -= 0x100000000
+                    if diff < 0 or seq in self._reorder_map:
+                        self._late_packets += 1
+                        continue
 
                     payload = data[12:]
                     codec = header["codec"]
@@ -729,13 +739,60 @@ class AudioReceiver:
                         self._last_rx_time = time.monotonic()
                         if not self._manual_mute:
                             self._muted = False
-                        if not self._muted:
-                            pcm_arr = np.frombuffer(decoded_pcm, dtype="<i2")
-                            if len(pcm_arr) > 0:
-                                self.peak_level = float(np.max(np.abs(pcm_arr))) / 32768.0
-                            self._update_frame_duration_ms(decoded_pcm, out_channels)
-                            self._pcm_queue.append((decoded_pcm, out_channels))
-                            self._queue_event.set()
+
+                        def _enqueue_frame(pcm_bytes: bytes, ch: int) -> None:
+                            if not self._muted:
+                                pcm_arr = np.frombuffer(pcm_bytes, dtype="<i2")
+                                if len(pcm_arr) > 0:
+                                    self.peak_level = float(np.max(np.abs(pcm_arr))) / 32768.0
+                                self._update_frame_duration_ms(pcm_bytes, ch)
+                                self._pcm_queue.append((pcm_bytes, ch))
+                                self._queue_event.set()
+
+                        if diff == 0:
+                            self._last_seq = seq
+                            _enqueue_frame(decoded_pcm, out_channels)
+                            self._expected_seq = (self._expected_seq + 1) & 0xFFFFFFFF
+                            while self._expected_seq in self._reorder_map:
+                                r_pcm, r_ch = self._reorder_map.pop(self._expected_seq)
+                                self._last_seq = self._expected_seq
+                                _enqueue_frame(r_pcm, r_ch)
+                                self._expected_seq = (self._expected_seq + 1) & 0xFFFFFFFF
+                        elif diff <= 4:
+                            self._reorder_map[seq] = (decoded_pcm, out_channels)
+                            if len(self._reorder_map) >= 4:
+                                # Advance past missing packet(s) to the earliest buffered sequence
+                                def _seq_key(s: int) -> int:
+                                    return (s - self._expected_seq) & 0xFFFFFFFF
+                                earliest = min(self._reorder_map.keys(), key=_seq_key)
+                                skipped = _seq_key(earliest)
+                                if 0 < skipped < 1000:
+                                    self._lost_packets += skipped
+                                self._expected_seq = earliest
+                                while self._expected_seq in self._reorder_map:
+                                    r_pcm, r_ch = self._reorder_map.pop(self._expected_seq)
+                                    self._last_seq = self._expected_seq
+                                    _enqueue_frame(r_pcm, r_ch)
+                                    self._expected_seq = (self._expected_seq + 1) & 0xFFFFFFFF
+                        else:
+                            # Large forward jump (> 4 packets): flush any buffered packets, count loss, and resync
+                            if self._reorder_map:
+                                def _seq_key_jump(s: int) -> int:
+                                    return (s - self._expected_seq) & 0xFFFFFFFF
+                                for buffered_seq in sorted(self._reorder_map.keys(), key=_seq_key_jump):
+                                    b_pcm, b_ch = self._reorder_map.pop(buffered_seq)
+                                    gap = (buffered_seq - self._expected_seq) & 0xFFFFFFFF
+                                    if 0 < gap < 1000:
+                                        self._lost_packets += gap
+                                    self._last_seq = buffered_seq
+                                    _enqueue_frame(b_pcm, b_ch)
+                                    self._expected_seq = (buffered_seq + 1) & 0xFFFFFFFF
+                            fwd_gap = (seq - self._expected_seq) & 0xFFFFFFFF
+                            if 0 < fwd_gap < 1000:
+                                self._lost_packets += fwd_gap
+                            self._last_seq = seq
+                            _enqueue_frame(decoded_pcm, out_channels)
+                            self._expected_seq = (seq + 1) & 0xFFFFFFFF
             except socket.timeout:
                 self.peak_level = 0.0
             except Exception as exc:
@@ -872,10 +929,25 @@ class AudioReceiver:
                     self._update_frame_duration_ms(decoded_pcm, channels)
                     self._last_valid_frame = decoded_pcm
                     self._last_channels = channels
+
+                    # Coalesce up to 4 frames (~20ms) of 5ms audio on Bluetooth for smoother BT driver writes
+                    if self._is_bluetooth_output and self._frame_duration_ms <= 6.0 and self._pcm_queue:
+                        chunks = [decoded_pcm]
+                        while len(chunks) < 4 and self._pcm_queue:
+                            next_pcm, next_ch = self._pcm_queue[0]
+                            if next_ch != channels or not next_pcm:
+                                break
+                            self._pcm_queue.popleft()
+                            chunks.append(next_pcm)
+                            self._last_valid_frame = next_pcm
+                        if len(chunks) > 1:
+                            decoded_pcm = b"".join(chunks)
+
                     self._render_and_write(decoded_pcm, channels)
                 else:
                     now = time.monotonic()
-                    if (now - self._last_rx_time) < 0.060 and self._conceal_count < 4 and not self._muted:
+                    max_conceal = 6 if self._is_bluetooth_output else 4
+                    if (now - self._last_rx_time) < 0.060 and self._conceal_count < max_conceal and not self._muted:
                         if self._conceal_count == 0:
                             self._underruns += 1
                         self._conceal_count += 1

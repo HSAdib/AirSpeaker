@@ -185,6 +185,7 @@ private:
     int mChannels{2};
     int mLastFrameSamplesPerCh{240};
     int mConsecutiveLosses{0};
+    bool mCrossfadeNextFrame{false};
     std::vector<int16_t> mLastValidFrame;
     OpusDecoderWrapper mOpusDecoder;
 

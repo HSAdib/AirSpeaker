@@ -205,6 +205,8 @@ class AudioStreamService : Service() {
     private var lastReportedBtRoute: Boolean? = null
 
     private val audioTrackLock = Any()
+    private val audioTrackGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private var lastRoutedDeviceId: Int = -1
     private var audioTrackInstance: AudioTrack? = null
     private var audioTrackThread: Thread? = null
     @Volatile private var audioTrackRunning = false
@@ -215,10 +217,10 @@ class AudioStreamService : Service() {
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
-        val framesPerBlock = 480 // 10 ms stereo
+        val framesPerBlock = if (btActive) 960 else 480 // 20ms for BT A2DP/BLE, 10ms for wired/speaker
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
-        val targetMs = if (btActive) 100 else 50
+        val targetMs = if (btActive) 80 else 40
         val targetBufSize = (sampleRate * 4 * targetMs) / 1000
         val bufSize = maxOf(minBufSize * 2, targetBufSize)
 
@@ -247,9 +249,13 @@ class AudioStreamService : Service() {
             return null
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            track.addOnRoutingChangedListener({
-                serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
-                serviceHandler.postDelayed(debouncedRouteSyncRunnable, 120L)
+            track.addOnRoutingChangedListener({ router ->
+                val newId = router?.routedDevice?.id ?: -1
+                if (newId != -1 && newId != lastRoutedDeviceId) {
+                    lastRoutedDeviceId = newId
+                    serviceHandler.removeCallbacks(debouncedRouteSyncRunnable)
+                    serviceHandler.postDelayed(debouncedRouteSyncRunnable, 120L)
+                }
             }, serviceHandler)
         }
         return track
@@ -258,6 +264,8 @@ class AudioStreamService : Service() {
     private fun startAudioTrackOutput() {
         synchronized(audioTrackLock) {
             if (audioTrackRunning) return
+            val myGen = audioTrackGeneration.incrementAndGet()
+            val btActive = isBluetoothRouteActive
             audioTrackRunning = true
 
             audioTrackThread = Thread({
@@ -265,40 +273,53 @@ class AudioStreamService : Service() {
                 val sampleRate = 48000
                 val channelConfig = AudioFormat.CHANNEL_OUT_STEREO
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-                val framesPerBlock = 480 // 10 ms stereo
+                val framesPerBlock = if (btActive) 960 else 480
 
                 var track: AudioTrack? = null
                 try {
-                    track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, isBluetoothRouteActive)
+                    track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, btActive)
                     if (track == null) {
                         Log.e(TAG, "AudioTrack failed to initialize")
                         return@Thread
                     }
 
                     synchronized(audioTrackLock) {
+                        if (audioTrackGeneration.get() != myGen) return@Thread
                         audioTrackInstance = track
                     }
+
+                    // Wait until real decoded audio is available in the ring buffer before calling track.play()
+                    while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
+                        val adv = AudioNative.getAdvancedStats()
+                        if (adv.pcmRingAvailableFrames >= framesPerBlock) {
+                            break
+                        }
+                        Thread.sleep(5)
+                    }
+                    if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming || Thread.currentThread().isInterrupted) {
+                        return@Thread
+                    }
+
                     track.play()
-                    activeBackendLabel = if (isBluetoothRouteActive) "BT • AudioTrack" else "AudioTrack"
-                    Log.i(TAG, "AudioTrack started: sessionId=${track.audioSessionId} label=$activeBackendLabel")
+                    activeBackendLabel = if (btActive) "BT • AudioTrack" else "AudioTrack"
+                    Log.i(TAG, "AudioTrack started: sessionId=${track.audioSessionId} label=$activeBackendLabel framesPerBlock=$framesPerBlock")
                     serviceHandler.post { updateAudioEffects() }
 
                     val shortBuf = ShortArray(framesPerBlock * 2)
                     var consecutiveErrors = 0
                     var needsFadeIn = true
-                    // Wait for ring buffer or RX packets before pulling PCM to avoid inflating startup underruns
-                    var preWait = 0
-                    while (audioTrackRunning && isStreaming && preWait < 20) {
+
+                    while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
+                        if (!AudioNative.isNativeLoaded) {
+                            Thread.sleep(10)
+                            continue
+                        }
                         val adv = AudioNative.getAdvancedStats()
                         val st = AudioNative.getStats()
-                        if (adv.pcmRingAvailableFrames >= framesPerBlock || st.rxPps > 0) {
-                            break
+                        if (adv.pcmRingAvailableFrames == 0L && st.rxPps == 0) {
+                            Thread.sleep(10)
+                            continue
                         }
-                        preWait++
-                        Thread.sleep(5)
-                    }
-
-                    while (audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered > 0) {
                             if (needsFadeIn) {
@@ -312,23 +333,27 @@ class AudioStreamService : Service() {
                             }
                             val shortsToWrite = framesRendered * 2
                             var written = 0
-                            while (written < shortsToWrite && audioTrackRunning && isStreaming) {
+                            while (written < shortsToWrite && audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming) {
                                 val activeTrack = track ?: break
                                 val w = activeTrack.write(shortBuf, written, shortsToWrite - written, AudioTrack.WRITE_BLOCKING)
                                 if (w < 0) {
                                     consecutiveErrors++
                                     Log.w(TAG, "AudioTrack write error=$w (count=$consecutiveErrors)")
                                     val isDead = (w == AudioTrack.ERROR_DEAD_OBJECT || w == AudioTrack.ERROR_INVALID_OPERATION || consecutiveErrors >= 3)
-                                    if (isDead && audioTrackRunning && isStreaming) {
+                                    if (isDead && audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming) {
                                         Log.w(TAG, "Recovering dead AudioTrack automatically...")
                                         try { activeTrack.pause() } catch (_: Exception) {}
                                         try { activeTrack.flush() } catch (_: Exception) {}
                                         try { activeTrack.stop() } catch (_: Exception) {}
                                         try { activeTrack.release() } catch (_: Exception) {}
                                         Thread.sleep(40)
-                                        track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, isBluetoothRouteActive)
+                                        val latestBt = isBluetoothOutputConnected()
+                                        isBluetoothRouteActive = latestBt
+                                        track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, latestBt)
                                         synchronized(audioTrackLock) {
-                                            audioTrackInstance = track
+                                            if (audioTrackGeneration.get() == myGen) {
+                                                audioTrackInstance = track
+                                            }
                                         }
                                         if (track != null) {
                                             track.play()
@@ -383,6 +408,7 @@ class AudioStreamService : Service() {
         val threadToJoin: Thread?
         val trackToUnblock: AudioTrack?
         synchronized(audioTrackLock) {
+            audioTrackGeneration.incrementAndGet()
             audioTrackRunning = false
             threadToJoin = audioTrackThread
             audioTrackThread = null
@@ -391,10 +417,11 @@ class AudioStreamService : Service() {
         // Unblock any blocking track.write() safely BEFORE joining; worker finally{} releases the track
         try { trackToUnblock?.pause() } catch (_: Exception) {}
         try { trackToUnblock?.flush() } catch (_: Exception) {}
+        try { trackToUnblock?.stop() } catch (_: Exception) {}
         threadToJoin?.interrupt()
         if (threadToJoin != null && threadToJoin !== Thread.currentThread()) {
             try {
-                threadToJoin.join(1000)
+                threadToJoin.join(400)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
@@ -413,27 +440,30 @@ class AudioStreamService : Service() {
         syncBluetoothRouteToNative(force = true)
     }
 
-    private fun isBluetoothDeviceType(type: Int): Boolean {
-        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-            return true
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && type == AudioDeviceInfo.TYPE_HEARING_AID) {
-            return true
-        }
+    private fun isBluetoothMediaDeviceType(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && type == AudioDeviceInfo.TYPE_HEARING_AID) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) {
-            return true
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && type == AudioDeviceInfo.TYPE_BLE_BROADCAST) {
-            return true
-        }
+            (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && type == AudioDeviceInfo.TYPE_BLE_BROADCAST) return true
         return false
     }
 
     private fun isBluetoothOutputConnected(): Boolean {
         val am = audioManager ?: return false
         return try {
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBluetoothDeviceType(it.type) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val routed = am.getAudioDevicesForAttributes(attrs)
+                if (routed.isNotEmpty()) {
+                    return routed.any { isBluetoothMediaDeviceType(it.type) }
+                }
+            }
+            // Fallback API 24-32: check connected wired/USB headset first (typically overrides BT unless BT A2DP active)
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBluetoothMediaDeviceType(it.type) }
         } catch (_: Exception) {
             false
         }
@@ -457,12 +487,14 @@ class AudioStreamService : Service() {
             Log.i(TAG, "Audio route sync: bluetooth=$btConnected wantAudioTrack=$wantAudioTrack streaming=$isStreaming (force=$force, routeChanged=$routeChanged, backendMismatch=$backendMismatch)")
             if (isStreaming) {
                 if (wantAudioTrack) {
-                    if (AudioNative.isNativeLoaded) AudioNative.nativeSetUseExternalOutput(true)
-                    if (routeChanged && audioTrackRunning) {
+                    if ((routeChanged || force) && audioTrackRunning) {
                         stopAudioTrackOutput()
                     }
-                    if (routeChanged || backendMismatch || force) {
-                        if (AudioNative.isNativeLoaded) AudioNative.nativeOnAudioRouteChanged(btConnected)
+                    if (AudioNative.isNativeLoaded) {
+                        AudioNative.nativeSetUseExternalOutput(true)
+                        if (routeChanged || backendMismatch || force) {
+                            AudioNative.nativeOnAudioRouteChanged(btConnected)
+                        }
                     }
                     startAudioTrackOutput()
                 } else {
@@ -485,7 +517,7 @@ class AudioStreamService : Service() {
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            val hasBt = addedDevices.any { it.isSink && isBluetoothDeviceType(it.type) }
+            val hasBt = addedDevices.any { it.isSink && isBluetoothMediaDeviceType(it.type) }
             if (hasBt) {
                 pausedByHeadset = false
                 applyEffectiveMuteAndGain()
@@ -496,7 +528,7 @@ class AudioStreamService : Service() {
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            val removedBt = removedDevices.any { it.isSink && isBluetoothDeviceType(it.type) }
+            val removedBt = removedDevices.any { it.isSink && isBluetoothMediaDeviceType(it.type) }
             if (removedBt && stopOnHeadsetDisconnect && isStreaming) {
                 pausedByHeadset = true
                 applyEffectiveMuteAndGain()
@@ -685,14 +717,15 @@ class AudioStreamService : Service() {
         acquireLocks()
 
         val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
-        if (AudioNative.isNativeLoaded) {
+        val started = if (AudioNative.isNativeLoaded) {
             AudioNative.nativeSetLowLatencyMode(lowLatency)
             AudioNative.nativeSetEnableAudioEffects(enableAudioEffects)
+            AudioNative.nativeSetUseExternalOutput(needTrack)
+            AudioNative.nativeOnAudioRouteChanged(btConnected)
+            AudioNative.nativeStart(port)
+        } else {
+            false
         }
-        AudioNative.nativeSetUseExternalOutput(needTrack)
-        AudioNative.nativeOnAudioRouteChanged(btConnected)
-
-        val started = AudioNative.nativeStart(port)
         Log.d(TAG, "nativeStart result: $started on port $port (needTrack=$needTrack, bt=$btConnected)")
         if (!started) {
             Log.e(TAG, "Failed to start native audio engine on port $port")
