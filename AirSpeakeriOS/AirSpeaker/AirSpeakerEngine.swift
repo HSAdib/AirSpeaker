@@ -2979,38 +2979,15 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 6.0
         let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.4.0"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
-        request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
-        request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
 
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            guard let self = self else { return }
-            if let httpResp = response as? HTTPURLResponse, httpResp.statusCode != 200 {
-                if manual {
-                    let msg: String
-                    if httpResp.statusCode == 404 {
-                        msg = "No published release found yet on GitHub."
-                    } else if httpResp.statusCode == 403 {
-                        msg = "GitHub API rate limit exceeded — try again in a few minutes."
-                    } else {
-                        msg = "Update check failed (HTTP \(httpResp.statusCode))."
-                    }
-                    DispatchQueue.main.async {
-                        self.updateStatusMessage = msg
-                    }
-                }
-                return
-            }
-            guard let data = data, error == nil,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in
+            guard let self = self,
                   let tagName = json["tag_name"] as? String else {
                 if manual {
                     DispatchQueue.main.async {
-                        self.updateStatusMessage = "Could not check for updates (offline)."
+                        self?.updateStatusMessage = "Could not check for updates (offline)."
                     }
                 }
                 return
@@ -3103,6 +3080,74 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 self.showUpdateBanner = true
                 self.updateStatusMessage = "Update available: \(displayVersion)"
             }
+        }
+
+        let runWebFallback: (String?) -> Void = { [weak self] fallbackErrMsg in
+            guard let self = self,
+                  let webUrl = URL(string: "https://github.com/HSAdib/AirSpeaker/releases/latest") else {
+                if manual, let msg = fallbackErrMsg {
+                    DispatchQueue.main.async { self?.updateStatusMessage = msg }
+                }
+                return
+            }
+            var webReq = URLRequest(url: webUrl)
+            webReq.timeoutInterval = 6.0
+            webReq.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: webReq) { _, webResp, webErr in
+                guard webErr == nil,
+                      let finalUrl = webResp?.url?.absoluteString,
+                      let tagRange = finalUrl.range(of: "/releases/tag/") else {
+                    if manual, let msg = fallbackErrMsg {
+                        DispatchQueue.main.async { self.updateStatusMessage = msg }
+                    }
+                    return
+                }
+                let rawTag = String(finalUrl[tagRange.upperBound...])
+                    .components(separatedBy: CharacterSet(charactersIn: "?#"))
+                    .first ?? ""
+                let tagName = rawTag.removingPercentEncoding ?? rawTag
+                guard !tagName.isEmpty else {
+                    if manual, let msg = fallbackErrMsg {
+                        DispatchQueue.main.async { self.updateStatusMessage = msg }
+                    }
+                    return
+                }
+                let ipaUrl = "https://github.com/HSAdib/AirSpeaker/releases/download/\(tagName)/AirSpeaker-iOS.ipa"
+                let htmlUrl = "https://github.com/HSAdib/AirSpeaker/releases/tag/\(tagName)"
+                processReleaseJson([
+                    "tag_name": tagName,
+                    "html_url": htmlUrl,
+                    "body": "",
+                    "assets": [["name": "AirSpeaker-iOS.ipa", "browser_download_url": ipaUrl]]
+                ])
+            }.resume()
+        }
+
+        guard let url = URL(string: "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 6.0
+        request.setValue("AirSpeaker-iOS/\(localVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
+
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            if let httpResp = response as? HTTPURLResponse, httpResp.statusCode != 200 {
+                let msg: String
+                if httpResp.statusCode == 404 {
+                    msg = "No published release found yet on GitHub."
+                } else if httpResp.statusCode == 403 {
+                    msg = "GitHub API rate limit exceeded — try again in a few minutes."
+                } else {
+                    msg = "Update check failed (HTTP \(httpResp.statusCode))."
+                }
+                runWebFallback(msg)
+                return
+            }
+            guard let data = data, error == nil,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                runWebFallback("Could not check for updates (offline).")
+                return
+            }
+            processReleaseJson(json)
         }.resume()
     }
 

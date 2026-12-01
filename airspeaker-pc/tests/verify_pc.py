@@ -2212,6 +2212,41 @@ class RegressionFixesTest(unittest.TestCase):
         cap_src = (_ROOT / "src" / "audio_capture.py").read_text(encoding="utf-8")
         self.assertNotIn(".read(0)", cap_src)
 
+    # 9. Updater falls back to GitHub Web redirect + expanded_assets when API returns 403 rate-limit
+    def test_updater_web_fallback_on_403_rate_limit(self):
+        import io
+        import urllib.error
+        from unittest.mock import MagicMock, patch
+        import updater
+
+        def fake_urlopen(req, timeout=6.0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "api.github.com" in url:
+                raise urllib.error.HTTPError(url, 403, "rate limit exceeded", {}, io.BytesIO(b""))
+            if "/releases/latest" in url:
+                resp = MagicMock()
+                resp.geturl.return_value = "https://github.com/HSAdib/AirSpeaker/releases/tag/v9.9.9"
+                resp.__enter__ = lambda s: s
+                resp.__exit__ = lambda s, *a: False
+                return resp
+            if "/releases/expanded_assets/v9.9.9" in url:
+                html = '<a href="/HSAdib/AirSpeaker/releases/download/v9.9.9/AirSpeaker-Setup.exe">Setup</a>'
+                resp = MagicMock()
+                resp.read.return_value = html.encode("utf-8")
+                resp.__enter__ = lambda s: s
+                resp.__exit__ = lambda s, *a: False
+                return resp
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch.object(updater, "_cached_etag", None), \
+             patch.object(updater, "_cached_release_data", None), \
+             patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            info = updater.check_for_updates()
+            self.assertIsNotNone(info)
+            self.assertTrue(info["available"])
+            self.assertEqual(info["tag_name"], "v9.9.9")
+            self.assertIn("https://github.com/HSAdib/AirSpeaker/releases/tag/v9.9.9", info["html_url"])
+
 
 def main() -> None:
     print("=" * 60)

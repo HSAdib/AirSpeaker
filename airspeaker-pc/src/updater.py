@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -100,6 +101,57 @@ def extract_build_sha_from_body(body: str) -> Optional[str]:
     return m.group(1).strip() if m else None
 
 
+def _fetch_latest_release_web_fallback(timeout: float = 6.0) -> Dict[str, Any]:
+    """
+    Rate-limit-free fallback when api.github.com returns 403/rate-limit or fails.
+    Resolves https://github.com/<owner>/<repo>/releases/latest redirect to get tag_name,
+    then fetches expanded_assets/<tag> to enumerate downloadable assets.
+    """
+    latest_web_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+    req = urllib.request.Request(
+        latest_web_url,
+        headers={"User-Agent": f"AirSpeaker/{APP_VERSION}"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        final_url = resp.geturl() or ""
+
+    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not m:
+        raise ValueError(f"Could not parse release tag from {final_url!r}")
+    tag_name = urllib.parse.unquote(m.group(1))
+    html_url = f"https://github.com/{GITHUB_REPO}/releases/tag/{tag_name}"
+
+    assets: list[Dict[str, str]] = []
+    try:
+        assets_url = f"https://github.com/{GITHUB_REPO}/releases/expanded_assets/{tag_name}"
+        req_assets = urllib.request.Request(
+            assets_url,
+            headers={"User-Agent": f"AirSpeaker/{APP_VERSION}"},
+        )
+        with urllib.request.urlopen(req_assets, timeout=timeout) as resp_a:
+            assets_html = resp_a.read().decode("utf-8", errors="ignore")
+        prefix = f"/{GITHUB_REPO}/releases/download/{tag_name}/"
+        seen_names = set()
+        for href in re.findall(r'href=["\']([^"\']+)["\']', assets_html):
+            if prefix in href:
+                name = urllib.parse.unquote(href.split(prefix, 1)[1].split("?", 1)[0])
+                if name and name not in seen_names:
+                    seen_names.add(name)
+                    assets.append({
+                        "name": name,
+                        "browser_download_url": f"https://github.com{prefix}{name}",
+                    })
+    except Exception as exc:
+        logger.debug("Web fallback expanded_assets fetch failed: %s", exc)
+
+    return {
+        "tag_name": tag_name,
+        "html_url": html_url,
+        "body": "",
+        "assets": assets,
+    }
+
+
 def fetch_latest_release(timeout: float = 6.0) -> Dict[str, Any]:
     global _cached_etag, _cached_release_data
     headers = {
@@ -121,7 +173,21 @@ def fetch_latest_release(timeout: float = 6.0) -> Dict[str, Any]:
     except urllib.error.HTTPError as e:
         if e.code == 304 and _cached_release_data is not None:
             return _cached_release_data
-        raise
+        logger.info("GitHub API release check failed (HTTP %s); trying web fallback", e.code)
+        try:
+            data = _fetch_latest_release_web_fallback(timeout=timeout)
+            _cached_release_data = data
+            return data
+        except Exception:
+            raise e
+    except Exception as e:
+        logger.info("GitHub API release check error (%s); trying web fallback", e)
+        try:
+            data = _fetch_latest_release_web_fallback(timeout=timeout)
+            _cached_release_data = data
+            return data
+        except Exception:
+            raise e
 
 
 def select_download_asset(release_data: Dict[str, Any]) -> Tuple[str, str]:

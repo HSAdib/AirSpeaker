@@ -30,6 +30,8 @@ object UpdateChecker {
     private const val PREFS_NAME = "AirSpeakerUpdates"
     private const val PREF_SKIPPED_UPDATE_ID = "skipped_update_id"
     private const val RELEASE_API_URL = "https://api.github.com/repos/HSAdib/AirSpeaker/releases/latest"
+    private const val RELEASE_WEB_LATEST_URL = "https://github.com/HSAdib/AirSpeaker/releases/latest"
+    private const val REPO_PATH = "HSAdib/AirSpeaker"
 
     @Volatile private var cachedEtag: String? = null
     @Volatile private var cachedJson: String? = null
@@ -85,6 +87,72 @@ object UpdateChecker {
         prefs.edit().putString(PREF_SKIPPED_UPDATE_ID, updateId).apply()
     }
 
+    private fun fetchReleaseJsonViaWebFallback(): JSONObject? {
+        var webConn: HttpURLConnection? = null
+        var assetsConn: HttpURLConnection? = null
+        return try {
+            webConn = (URL(RELEASE_WEB_LATEST_URL).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 6000
+                readTimeout = 6000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "AirSpeaker-Android/${BuildConfig.VERSION_NAME}")
+            }
+            val code = webConn.responseCode
+            val finalUrl = webConn.url?.toString() ?: ""
+            if (code !in 200..399) return null
+            val tagMatcher = Pattern.compile("/releases/tag/([^/?#]+)").matcher(finalUrl)
+            if (!tagMatcher.find()) return null
+            val tagName = java.net.URLDecoder.decode(tagMatcher.group(1) ?: return null, "UTF-8")
+            val htmlUrl = "https://github.com/$REPO_PATH/releases/tag/$tagName"
+
+            val assetsArray = org.json.JSONArray()
+            try {
+                val assetsUrl = "https://github.com/$REPO_PATH/releases/expanded_assets/$tagName"
+                assetsConn = (URL(assetsUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "AirSpeaker-Android/${BuildConfig.VERSION_NAME}")
+                }
+                if (assetsConn.responseCode == HttpURLConnection.HTTP_OK) {
+                    val html = assetsConn.inputStream.bufferedReader().use { it.readText() }
+                    val prefix = "/$REPO_PATH/releases/download/$tagName/"
+                    val linkMatcher = Pattern.compile("href=[\"']([^\"']+)[\"']").matcher(html)
+                    val seen = HashSet<String>()
+                    while (linkMatcher.find()) {
+                        val href = linkMatcher.group(1) ?: continue
+                        val idx = href.indexOf(prefix)
+                        if (idx >= 0) {
+                            val rawName = href.substring(idx + prefix.length).substringBefore('?')
+                            val name = java.net.URLDecoder.decode(rawName, "UTF-8")
+                            if (name.isNotEmpty() && seen.add(name)) {
+                                assetsArray.put(JSONObject().apply {
+                                    put("name", name)
+                                    put("browser_download_url", "https://github.com$prefix$rawName")
+                                })
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+
+            JSONObject().apply {
+                put("tag_name", tagName)
+                put("html_url", htmlUrl)
+                put("body", "")
+                put("assets", assetsArray)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Web fallback release check failed: ${e.message}")
+            null
+        } finally {
+            webConn?.disconnect()
+            assetsConn?.disconnect()
+        }
+    }
+
     fun checkForUpdates(
         context: Context,
         isManual: Boolean,
@@ -110,10 +178,10 @@ object UpdateChecker {
                 }
 
                 val responseCode = conn.responseCode
-                val responseBodyStr: String
+                val json: JSONObject
 
                 if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED && cachedJson != null) {
-                    responseBodyStr = cachedJson!!
+                    json = JSONObject(cachedJson!!)
                 } else if (responseCode == HttpURLConnection.HTTP_OK) {
                     conn.getHeaderField("ETag")?.let { cachedEtag = it }
                     val reader = BufferedReader(InputStreamReader(conn.inputStream))
@@ -123,22 +191,26 @@ object UpdateChecker {
                         sb.append(line)
                     }
                     reader.close()
-                    responseBodyStr = sb.toString()
+                    val responseBodyStr = sb.toString()
                     cachedJson = responseBodyStr
+                    json = JSONObject(responseBodyStr)
                 } else {
-                    Log.w(TAG, "GitHub release API returned code: $responseCode")
-                    val errMsg = when (responseCode) {
-                        HttpURLConnection.HTTP_NOT_FOUND -> "No published release found yet on GitHub."
-                        HttpURLConnection.HTTP_FORBIDDEN -> "GitHub API rate limit exceeded — try again in a few minutes."
-                        else -> "Update check failed (HTTP $responseCode)."
+                    Log.w(TAG, "GitHub release API returned code: $responseCode — trying web fallback")
+                    val fallbackJson = fetchReleaseJsonViaWebFallback()
+                    if (fallbackJson != null) {
+                        json = fallbackJson
+                    } else {
+                        val errMsg = when (responseCode) {
+                            HttpURLConnection.HTTP_NOT_FOUND -> "No published release found yet on GitHub."
+                            HttpURLConnection.HTTP_FORBIDDEN -> "GitHub API rate limit exceeded — try again in a few minutes."
+                            else -> "Update check failed (HTTP $responseCode)."
+                        }
+                        mainHandler.post {
+                            if (onError != null) onError(errMsg) else callback(null)
+                        }
+                        return@Thread
                     }
-                    mainHandler.post {
-                        if (onError != null) onError(errMsg) else callback(null)
-                    }
-                    return@Thread
                 }
-
-                val json = JSONObject(responseBodyStr)
                 val tagName = json.optString("tag_name", "")
                 val htmlUrl = json.optString("html_url", "https://github.com/HSAdib/AirSpeaker/releases/latest")
                 val body = json.optString("body", "")
