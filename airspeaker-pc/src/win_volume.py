@@ -53,7 +53,7 @@ IID_IAudioEndpointVolume = GUID(
     0x5CDF2C82, 0x841E, 0x4546, 0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A
 )
 
-_COM_LOCK = threading.Lock()
+_COM_LOCK = threading.RLock()
 _CACHED_ENUM: Optional[c_void_p] = None
 _CACHED_DEV: Optional[c_void_p] = None
 _CACHED_EP_VOL: Optional[c_void_p] = None
@@ -143,7 +143,7 @@ def _get_cached_endpoint_volume() -> Optional[c_void_p]:
         _CACHED_EP_VOL = ep_vol
         return _CACHED_EP_VOL
     except Exception:
-        _reset_cached_endpoint()
+        _reset_cached_endpoint_unlocked()
         return None
 
 
