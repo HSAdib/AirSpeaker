@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.3] - 2026-12-02
+
+### Added
+- **Cross-Platform Settings "Buffer Size" Card & Persistence**:
+  - **Desktop (Windows/macOS/Linux)**: Added live-synced **Buffer Size** control card to **Settings** tab reusing `config.json` persistence and multi-tab sync.
+  - **Android**: Added `BUFFER SIZE (STABILITY / DELAY)` controls (`rgSettingsBufferMode`, `sliderSettingsTargetBuffer`) in Settings with `"airspeaker_prefs"` persistence (`buffer_mode`, `custom_buffer_ms`) across Play, Serve, Party Host, Settings, and remote `CONFIG_SYNC`.
+  - **iOS**: Added `TargetBufferControlSection` to `SettingsStudioTab` and persisted `bufferTargetMs` / `bufferMode` in `UserDefaults`.
+
+### Fixed
+- **PC Sender Smooth Isochronous Pacing (`airspeaker-pc/src/network.py`)**: Raised `QUEUE_MAX_FRAMES` from `16` to `24` (`~120 ms` cushion), removed normal WASAPI burst drops (`qsize() > 20 -> 10` stall guard only), and replaced aggressive sleep skips with smooth 3-tier proportional slewing (`0.0010` / `0.0004` / `0.0`).
+- **Android Bluetooth Routing & `AudioTrack` Lock-Free Playback (`AudioStreamService.kt`)**: Restored automatic `AudioTrack` routing for Bluetooth (`btConnected || ...`) with `80 ms` BT / `40 ms` wired track buffers, kept a single initial prebuffer wait before `track.play()`, and removed per-frame `AudioNative.getAdvancedStats()` JNI lock contention and mid-stream sleeps/fade dips from `startAudioTrackOutput()`.
+- **Android Native Jitter Buffer Ring Scaling & Reorder Hold (`jitter_buffer.cpp`, `native_audio.cpp`)**: Fixed manual `>= 25 ms` `lowWaterFrames` clamping (`960..6144`), scaled BT auto ring up to `128 ms` (`1920..6144`) and wired auto >42 ms up to `110 ms` (`960..5280`), updated `urgentDecodeFrames`, widened Tier 2 gentle trim hysteresis (`800 ms` / `250 ms`), scaled reorder-hold `maxAheadSpan` (`4..12`, `mapCountNow < 24`, `40 ms` BT / `25 ms` wired), and sized BT Oboe streams to `max(burst * 4, 2880)`.
+
 ## [1.5.2] - 2026-12-02
 
 ### Fixed

@@ -156,7 +156,7 @@ private:
     alignas(64) std::atomic<float> mConfiguredTargetBufferMs{30.0f};
     alignas(64) std::atomic<bool> mAutoMode{true};
     float mLastAppliedConfiguredTargetMs{-1.0f};
-    std::atomic<float> mReportedTargetBufferMs{30.0f};
+    std::atomic<float> mReportedTargetBufferMs{40.0f};
     alignas(64) std::atomic<bool> mBluetoothMode{false};
     alignas(64) std::atomic<size_t> mObservedCallbackFrames{240};
 
@@ -164,7 +164,7 @@ private:
     // Worker Thread Published Atomics (Read by Telemetry / Receiver)
     // ---------------------------------------------------------
     alignas(64) std::atomic<uint32_t> mWorkerExpectedSeq{0};
-    alignas(64) std::atomic<float> mEffectiveTargetBufferMs{30.0f};
+    alignas(64) std::atomic<float> mEffectiveTargetBufferMs{40.0f};
     alignas(64) std::atomic<uint8_t> mActiveCodec{0};
     alignas(64) std::atomic<uint64_t> mUnderrunCount{0};
     alignas(64) std::atomic<uint64_t> mLostCount{0};
@@ -180,7 +180,7 @@ private:
     bool mIsPrebuffering{true};
     bool mHasPlayedAudio{false};
     uint64_t mExpectedSeq{0};
-    float mLocalTargetBufferMs{30.0f};
+    float mLocalTargetBufferMs{40.0f};
     uint8_t mCurrentCodec{0};
     int mChannels{2};
     int mLastFrameSamplesPerCh{240};

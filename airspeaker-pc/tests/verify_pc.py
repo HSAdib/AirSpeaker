@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.5.2")
+        self.assertEqual(version.APP_VERSION, "1.5.3")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2407,15 +2407,15 @@ class RegressionFixesTest(unittest.TestCase):
         self.assertEqual(chosen_idx, 2)
         self.assertIn("Stereo", chosen_name)
 
-    # 12. AudioQueue capacity=16 and UDPSender queue-aware catch-up without overflow drops
+    # 12. AudioQueue capacity=24 and UDPSender proportional catch-up without overflow drops
     def test_udp_sender_queue_aware_catchup_no_overflow(self):
         import threading
         import network
         from protocol import SILENCE_PCM_5MS, CODEC_PCM16
 
-        self.assertEqual(network.QUEUE_MAX_FRAMES, 16)
+        self.assertEqual(network.QUEUE_MAX_FRAMES, 24)
         q = network.AudioQueue()
-        self.assertEqual(q.maxsize, 16)
+        self.assertEqual(q.maxsize, 24)
 
         rx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         rx_sock.bind(("127.0.0.1", 0))
@@ -2441,14 +2441,14 @@ class RegressionFixesTest(unittest.TestCase):
         sender = network.UDPSender(audio_queue=q)
         sender.configure(target_ip="127.0.0.1", target_port=port, codec=CODEC_PCM16, frame_ms=5)
 
-        # Pre-load a 12-frame WASAPI burst (fits inside QUEUE_MAX_FRAMES=16 with 0 overflow drops)
+        # Pre-load a 12-frame WASAPI burst (fits inside QUEUE_MAX_FRAMES=24 with 0 overflow drops)
         for _ in range(12):
             q.put(SILENCE_PCM_5MS)
         self.assertEqual(q.capture_overflow_drops, 0)
 
         sender.start()
         try:
-            # Push 8 more frames while sender drains the burst queue-awarely
+            # Push 8 more frames while sender drains the burst smoothly without drops
             for _ in range(8):
                 q.put(SILENCE_PCM_5MS)
                 time.sleep(0.004)

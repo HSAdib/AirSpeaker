@@ -23,7 +23,7 @@ android {
                 ?.trim()
                 ?.takeIf { it.startsWith("v") && it.length > 1 }
                 ?.removePrefix("v")
-            ?: "1.5.2"
+            ?: "1.5.3"
         versionName = resolvedVersion
 
         buildConfigField("String", "BUILD_SHA", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "dev"}\"")

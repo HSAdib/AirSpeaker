@@ -1505,6 +1505,9 @@ class AirSpeakerApp:
             font=FONT_MONO_SM, anchor="w",
         ).pack(anchor="w")
 
+        # 2b. Buffer Size (Live-synced across Play, Serve, Party Host & Remote Devices)
+        self._build_target_buffer_card(f, "Buffer Size").pack(fill="x", **pad)
+
         # 3. Universal Master Equalizer
         uf = self._make_card(f, title="Universal Master Equalizer", accent=PRIMARY)
         uf.pack(fill="x", **pad)

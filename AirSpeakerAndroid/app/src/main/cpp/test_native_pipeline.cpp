@@ -1078,29 +1078,63 @@ void testAutoModeAdaptsOnRingUnderrun() {
     jb.setAutoMode(true);
     jb.setTargetBufferMs(30.0f);
 
-    // Feed 6 x 5ms packets (30ms) so prebuffering exits cleanly with 0 lost packets
-    for (uint32_t seq = 0; seq < 6; ++seq) {
+    // Feed 8 x 5ms packets (40ms wired Auto baseline) so prebuffering exits cleanly with 0 lost packets
+    for (uint32_t seq = 0; seq < 8; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(6000 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
     }
     jb.processPacketsForTest();
-    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 30.0f) < 0.01f,
-                "Initial auto mode target must start at 30ms");
+    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 40.0f) < 0.01f,
+                "Initial wired auto mode target must start at 40ms baseline");
 
     // Force a mid-stream PCM ring underrun with 0 packet loss
     std::vector<int16_t> pcm;
     const size_t occupied = jb.getRingOccupiedFramesForTest();
-    TEST_ASSERT(occupied >= 720, "Ring should be filled to >= 15ms lowWater before underrun test");
+    TEST_ASSERT(occupied >= 960, "Ring should be filled to >= 20ms lowWater before underrun test");
     pullFrames(jb, pcm, occupied + 240);
     TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 240, "Expected 240 underrun frames");
 
     jb.processPacketsForTest();
     JitterStatsSnapshot stats = jb.getStatsSnapshot();
     TEST_ASSERT(stats.lostPackets == 0, "Pure ring underrun must report 0 lost packets");
-    TEST_ASSERT(std::fabs(stats.targetMs - 40.0f) < 0.01f,
+    TEST_ASSERT(std::fabs(stats.targetMs - 50.0f) < 0.01f,
                 "Auto mode must adapt targetMs upward by +10ms on PCM ring underrun");
 
     TEST_PASS("testAutoModeAdaptsOnRingUnderrun");
+}
+
+void testAutoModeScalesRingBufferAfterUnderrun() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(false);
+    jb.setAutoMode(true);
+    jb.setTargetBufferMs(30.0f);
+
+    // Exit prebuffering cleanly at wired Auto 40ms baseline
+    for (uint32_t seq = 0; seq < 8; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(6100 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    const size_t initialOccupied = jb.getRingOccupiedFramesForTest();
+    TEST_ASSERT(initialOccupied == 960, "At 40ms baseline, wired Auto ring holds 20ms (960 frames)");
+
+    // Trigger a PCM ring underrun so Auto target adapts from 40ms -> 50ms (> 45ms)
+    std::vector<int16_t> pcm;
+    pullFrames(jb, pcm, initialOccupied + 240);
+
+    // Feed ample live packets; lowWaterFrames must now scale beyond 960 frames (> 20ms)
+    for (uint32_t seq = 8; seq < 20; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(6100 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    JitterStatsSnapshot stats = jb.getStatsSnapshot();
+    TEST_ASSERT(stats.targetMs >= 50.0f, "Auto mode must adapt targetMs >= 50ms after underrun");
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() > 960,
+                "PCM ring lowWaterFrames must scale > 960 frames (> 20ms) once Auto target > 42ms");
+
+    TEST_PASS("testAutoModeScalesRingBufferAfterUnderrun");
 }
 
 void testSinglePacketLossDoesNotDrainRing() {
@@ -1181,6 +1215,26 @@ void testTransientWifiBurstNotPrematurelyTrimmed() {
     TEST_PASS("testTransientWifiBurstNotPrematurelyTrimmed");
 }
 
+void testManual80msScalesRingBuffer() {
+    JitterBuffer jb;
+    jb.setAutoMode(false);
+    jb.setTargetBufferMs(80.0f);
+    jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+
+    // Feed 20 x 5ms packets (100ms total, cleanly above 80ms prebuffer threshold)
+    for (uint32_t seq = 0; seq < 20; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    const size_t occupied = jb.getRingOccupiedFramesForTest();
+    TEST_ASSERT(occupied > 1920,
+                "Manual 80ms with obsFrames=240 must scale PCM ring beyond 1920 frames (> 40ms)");
+
+    TEST_PASS("testManual80msScalesRingBuffer");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -1193,8 +1247,10 @@ void runJitterBufferTests() {
     testManual10msTargetPrecision();
     testBluetoothStallDriftTrimming();
     testAutoModeAdaptsOnRingUnderrun();
+    testAutoModeScalesRingBufferAfterUnderrun();
     testSinglePacketLossDoesNotDrainRing();
     testTransientWifiBurstNotPrematurelyTrimmed();
+    testManual80msScalesRingBuffer();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

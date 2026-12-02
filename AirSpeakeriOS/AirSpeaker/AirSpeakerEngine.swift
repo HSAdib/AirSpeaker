@@ -635,18 +635,22 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             }
         }
     }
-    @Published public var bufferTargetMs: Int = 30 {
+    @Published public var bufferTargetMs: Int = (UserDefaults.standard.object(forKey: "AirSpeakerBufferTargetMs") as? Int).map { min(200, max(10, $0)) } ?? 30 {
         didSet {
+            let clamped = min(200, max(10, bufferTargetMs))
+            if bufferTargetMs != clamped { bufferTargetMs = clamped; return }
             stateLock.lock()
-            atomicBufferTargetMs = bufferTargetMs
+            atomicBufferTargetMs = clamped
             stateLock.unlock()
+            UserDefaults.standard.set(clamped, forKey: "AirSpeakerBufferTargetMs")
         }
     }
-    @Published public var bufferMode: String = "AUTO" { // AUTO, LOW, MEDIUM, HIGH, or CUSTOM
+    @Published public var bufferMode: String = UserDefaults.standard.string(forKey: "AirSpeakerBufferMode") ?? "AUTO" { // AUTO, LOW, MEDIUM, HIGH, or CUSTOM
         didSet {
             stateLock.lock()
             atomicBufferMode = bufferMode
             stateLock.unlock()
+            UserDefaults.standard.set(bufferMode, forKey: "AirSpeakerBufferMode")
         }
     }
     @Published public var soundMode: String = "BALANCED" // BALANCED, GAMING, QUALITY, CUSTOM
@@ -870,6 +874,10 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
 
     override private init() {
         super.init()
+        stateLock.lock()
+        atomicBufferTargetMs = bufferTargetMs
+        atomicBufferMode = bufferMode
+        stateLock.unlock()
         if let savedPort = UserDefaults.standard.value(forKey: "AirSpeakerLocalListenPort") as? Int, savedPort >= 1024 {
             localListenPort = UInt16(savedPort)
         }
@@ -3074,7 +3082,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.2"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.3"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

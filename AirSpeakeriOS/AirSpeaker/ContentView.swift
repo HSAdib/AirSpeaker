@@ -1257,7 +1257,7 @@ struct SettingsStudioTab: View {
     @State private var listenPortInput: String = ""
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.2"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.3"
     }
 
     var body: some View {
@@ -1345,6 +1345,11 @@ struct SettingsStudioTab: View {
                                 .foregroundColor(M3.onSurfaceVariant)
                         }
                     }
+                }
+
+                // 1b. BUFFER SIZE (STABILITY / DELAY)
+                DarkStudioCard(padding: 14) {
+                    TargetBufferControlSection(engine: engine)
                 }
 
                 // 2. UNIVERSAL MASTER EQUALIZER

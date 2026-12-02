@@ -445,6 +445,15 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun persistBufferPrefs(mode: String? = null, targetMs: Float? = null) {
+        try {
+            val ed = getSharedPreferences("airspeaker_prefs", MODE_PRIVATE).edit()
+            if (mode != null) ed.putString("buffer_mode", mode)
+            if (targetMs != null) ed.putFloat("custom_buffer_ms", quantizeTarget(targetMs))
+            ed.apply()
+        } catch (_: Exception) {}
+    }
+
     private fun syncAllTargetBufferSliders(qVal: Float, fromSlider: com.google.android.material.slider.Slider? = null) {
         val clamped = quantizeTarget(qVal)
         val textStr = if (clamped % 1f == 0f) "${clamped.toInt()} ms" else String.format(java.util.Locale.US, "%.1f ms", clamped)
@@ -452,7 +461,8 @@ class MainActivity : AppCompatActivity() {
         val sliders = listOfNotNull(
             binding.sliderTargetBuffer,
             binding.sliderServeTargetBuffer,
-            binding.sliderPartyHostTargetBuffer
+            binding.sliderPartyHostTargetBuffer,
+            binding.sliderSettingsTargetBuffer
         )
         for (s in sliders) {
             if (s !== fromSlider) {
@@ -472,14 +482,15 @@ class MainActivity : AppCompatActivity() {
         binding.tvTargetBufferValue.text = textStr
         binding.tvServeTargetBufferValue.text = textStr
         binding.tvPartyHostTargetBufferValue.text = textStr
+        binding.tvSettingsTargetBufferValue.text = textStr
     }
 
     private fun syncAllBufferModeRadioGroups(mode: String) {
-        val lowBtns = listOfNotNull(binding.rbBufLow, binding.rbServeBufLow, binding.rbPartyHostBufLow)
-        val medBtns = listOfNotNull(binding.rbBufMed, binding.rbServeBufMed, binding.rbPartyHostBufMed)
-        val highBtns = listOfNotNull(binding.rbBufHigh, binding.rbServeBufHigh, binding.rbPartyHostBufHigh)
-        val autoBtns = listOfNotNull(binding.rbBufAuto, binding.rbServeBufAuto, binding.rbPartyHostBufAuto)
-        val customBtns = listOfNotNull(binding.rbBufCustom, binding.rbServeBufCustom, binding.rbPartyHostBufCustom)
+        val lowBtns = listOfNotNull(binding.rbBufLow, binding.rbServeBufLow, binding.rbPartyHostBufLow, binding.rbSettingsBufLow)
+        val medBtns = listOfNotNull(binding.rbBufMed, binding.rbServeBufMed, binding.rbPartyHostBufMed, binding.rbSettingsBufMed)
+        val highBtns = listOfNotNull(binding.rbBufHigh, binding.rbServeBufHigh, binding.rbPartyHostBufHigh, binding.rbSettingsBufHigh)
+        val autoBtns = listOfNotNull(binding.rbBufAuto, binding.rbServeBufAuto, binding.rbPartyHostBufAuto, binding.rbSettingsBufAuto)
+        val customBtns = listOfNotNull(binding.rbBufCustom, binding.rbServeBufCustom, binding.rbPartyHostBufCustom, binding.rbSettingsBufCustom)
 
         when (mode) {
             "LOW" -> lowBtns.forEach { if (!it.isChecked) it.isChecked = true }
@@ -1551,9 +1562,14 @@ class MainActivity : AppCompatActivity() {
         binding.spPlayerBitrate.onItemSelectedListener = makeBitrateListener(binding.spPlayerBitrate)
         spinnerProgrammaticTarget[binding.spPlayerBitrate.id] = 7
 
-        // Buffer target sliders (synchronized across PLAY, SERVE, PARTY HOST, and PARTY JOIN)
-        val initialTarget = quantizeTarget(AudioNative.safeGetTargetBufferMs())
-        syncAllTargetBufferSliders(initialTarget)
+        // Buffer target sliders (synchronized across PLAY, SERVE, PARTY HOST, SETTINGS, and PARTY JOIN)
+        val bufPrefs = getSharedPreferences("airspeaker_prefs", MODE_PRIVATE)
+        val savedBufMode = bufPrefs.getString("buffer_mode", "AUTO") ?: "AUTO"
+        val savedTargetMs = quantizeTarget(bufPrefs.getFloat("custom_buffer_ms", 30.0f))
+        AudioNative.safeSetTargetBufferMs(savedTargetMs)
+        AudioNative.safeSetAutoMode(savedBufMode == "AUTO")
+        syncAllBufferModeRadioGroups(savedBufMode)
+        syncAllTargetBufferSliders(savedTargetMs)
 
         val sliderTouchListener = object : com.google.android.material.slider.Slider.OnSliderTouchListener {
             override fun onStartTrackingTouch(slider: com.google.android.material.slider.Slider) {
@@ -1571,6 +1587,7 @@ class MainActivity : AppCompatActivity() {
                 val qVal = quantizeTarget(value)
                 AudioNative.safeSetTargetBufferMs(qVal)
                 AudioNative.safeSetAutoMode(false)
+                persistBufferPrefs("CUSTOM", qVal)
                 suppressSync = true
                 try {
                     syncAllTargetBufferSliders(qVal, fromSlider = s)
@@ -1584,12 +1601,12 @@ class MainActivity : AppCompatActivity() {
                 scheduleDebouncedConfigSync(80L)
             }
         }
-        listOf(binding.sliderTargetBuffer, binding.sliderServeTargetBuffer, binding.sliderPartyHostTargetBuffer).forEach { sl ->
+        listOf(binding.sliderTargetBuffer, binding.sliderServeTargetBuffer, binding.sliderPartyHostTargetBuffer, binding.sliderSettingsTargetBuffer).forEach { sl ->
             sl.addOnChangeListener { slider, value, fromUser -> onBufferSliderChanged(slider, value, fromUser) }
             sl.addOnSliderTouchListener(sliderTouchListener)
         }
 
-        // Buffer presets radio groups (synchronized across PLAY, SERVE, PARTY HOST, and PARTY JOIN)
+        // Buffer presets radio groups (synchronized across PLAY, SERVE, PARTY HOST, SETTINGS, and PARTY JOIN)
         var updatingBufferGroups = false
         val setupBufferGroup: (android.widget.RadioGroup, Int, Int, Int, Int, Int) -> Unit = { group, lowId, medId, highId, autoId, customId ->
             group.setOnCheckedChangeListener { _, checkedId ->
@@ -1611,19 +1628,28 @@ class MainActivity : AppCompatActivity() {
                                 AudioNative.safeSetTargetBufferMs(20f)
                                 AudioNative.safeSetAutoMode(false)
                                 syncAllTargetBufferSliders(20f)
+                                persistBufferPrefs(mode, 20f)
                             }
                             "MEDIUM" -> {
                                 AudioNative.safeSetTargetBufferMs(40f)
                                 AudioNative.safeSetAutoMode(false)
                                 syncAllTargetBufferSliders(40f)
+                                persistBufferPrefs(mode, 40f)
                             }
                             "HIGH" -> {
                                 AudioNative.safeSetTargetBufferMs(80f)
                                 AudioNative.safeSetAutoMode(false)
                                 syncAllTargetBufferSliders(80f)
+                                persistBufferPrefs(mode, 80f)
                             }
-                            "AUTO" -> AudioNative.safeSetAutoMode(true)
-                            "CUSTOM" -> AudioNative.safeSetAutoMode(false)
+                            "AUTO" -> {
+                                AudioNative.safeSetAutoMode(true)
+                                persistBufferPrefs(mode, null)
+                            }
+                            "CUSTOM" -> {
+                                AudioNative.safeSetAutoMode(false)
+                                persistBufferPrefs(mode, binding.sliderTargetBuffer.value)
+                            }
                         }
                         suppressSync = true
                         try {
@@ -1642,6 +1668,7 @@ class MainActivity : AppCompatActivity() {
         setupBufferGroup(binding.rgBufferMode, R.id.rbBufLow, R.id.rbBufMed, R.id.rbBufHigh, R.id.rbBufAuto, R.id.rbBufCustom)
         setupBufferGroup(binding.rgServeBufferMode, R.id.rbServeBufLow, R.id.rbServeBufMed, R.id.rbServeBufHigh, R.id.rbServeBufAuto, R.id.rbServeBufCustom)
         setupBufferGroup(binding.rgPartyHostBufferMode, R.id.rbPartyHostBufLow, R.id.rbPartyHostBufMed, R.id.rbPartyHostBufHigh, R.id.rbPartyHostBufAuto, R.id.rbPartyHostBufCustom)
+        setupBufferGroup(binding.rgSettingsBufferMode, R.id.rbSettingsBufLow, R.id.rbSettingsBufMed, R.id.rbSettingsBufHigh, R.id.rbSettingsBufAuto, R.id.rbSettingsBufCustom)
 
         // Audio Profile / Focus radio group
         binding.rgAudioProfile.setOnCheckedChangeListener { _, checkedId ->
@@ -2744,6 +2771,7 @@ class MainActivity : AppCompatActivity() {
                 binding.sliderTargetBuffer.isPressed ||
                 binding.sliderServeTargetBuffer.isPressed ||
                 binding.sliderPartyHostTargetBuffer.isPressed ||
+                binding.sliderSettingsTargetBuffer.isPressed ||
                 binding.sliderGain.isPressed ||
                 (SystemClock.elapsedRealtime() - lastLocalSliderReleaseMs) < 350L
         )
@@ -2754,10 +2782,13 @@ class MainActivity : AppCompatActivity() {
             binding.tvSyncRev.text = "Sync Rev: $localRev"
 
             if (!sliderProtected) {
+                var syncedMode: String? = null
+                var syncedBufMs: Float? = null
                 if (json.has("custom_buffer_ms")) {
                     val buf = quantizeTarget(json.getDouble("custom_buffer_ms").toFloat())
                     syncAllTargetBufferSliders(buf)
                     AudioNative.safeSetTargetBufferMs(buf)
+                    syncedBufMs = buf
                 }
                 if (json.has("buffer_mode")) {
                     val mode = when (json.getString("buffer_mode")) {
@@ -2768,9 +2799,13 @@ class MainActivity : AppCompatActivity() {
                         else -> "CUSTOM"
                     }
                     syncAllBufferModeRadioGroups(mode)
+                    syncedMode = mode
                 }
                 if (json.has("auto_buffer")) {
                     AudioNative.safeSetAutoMode(json.getBoolean("auto_buffer"))
+                }
+                if (syncedMode != null || syncedBufMs != null) {
+                    persistBufferPrefs(syncedMode, syncedBufMs)
                 }
                 // Party Joiners keep their own local volume & mute independent from Host
                 if (!(isPartyJoinedActive && isHostSync)) {

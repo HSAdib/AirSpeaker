@@ -215,15 +215,15 @@ class AudioStreamService : Service() {
     private var audioTrackThread: Thread? = null
     @Volatile private var audioTrackRunning = false
 
-    private fun shouldUseAudioTrack(@Suppress("UNUSED_PARAMETER") btConnected: Boolean = isBluetoothRouteActive): Boolean {
-        return (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects
+    private fun shouldUseAudioTrack(btConnected: Boolean = isBluetoothRouteActive): Boolean {
+        return btConnected || (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
         val framesPerBlock = if (btActive) 960 else 480 // 20ms for BT A2DP/BLE, 10ms for wired/speaker
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
-        val targetBufSize = (sampleRate * 4 * (if (btActive) 60 else 30)) / 1000
+        val targetBufSize = (sampleRate * 4 * (if (btActive) 80 else 40)) / 1000
         val bufSize = maxOf(minBufSize, targetBufSize)
 
         val builder = AudioTrack.Builder()
@@ -291,15 +291,12 @@ class AudioStreamService : Service() {
                         audioTrackInstance = track
                     }
 
-                    // Wait for a full decoded block before starting AudioTrack to prevent initial zero-fill bursts
-                    val readyThresholdFrames = framesPerBlock.toLong()
+                    // Wait once for initial decoded PCM before starting AudioTrack
+                    val readyThresholdFrames = minOf(framesPerBlock, 480).toLong()
                     var waitedMs = 0L
                     while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         val adv = AudioNative.getAdvancedStats()
-                        if (adv.pcmRingAvailableFrames >= readyThresholdFrames) {
-                            break
-                        }
-                        if (adv.pcmRingAvailableFrames > 0L && waitedMs >= 200L) {
+                        if (adv.pcmRingAvailableFrames >= readyThresholdFrames || (adv.pcmRingAvailableFrames > 0L && waitedMs >= 200L) || waitedMs >= 250L) {
                             break
                         }
                         Thread.sleep(5)
@@ -323,29 +320,10 @@ class AudioStreamService : Service() {
                             Thread.sleep(10)
                             continue
                         }
-                        // Ensure we do not drain the ring faster than real time with zero-filled silence bursts during prebuffering
-                        var waitMs = 0L
-                        while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
-                            val avail = AudioNative.getAdvancedStats().pcmRingAvailableFrames
-                            if (avail >= readyThresholdFrames) {
-                                break
-                            }
-                            if (avail > 0L && waitMs >= 25L) {
-                                break
-                            }
-                            if (avail == 0L) {
-                                needsFadeIn = true
-                            }
-                            Thread.sleep(5)
-                            waitMs += 5L
-                        }
-                        if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming || Thread.currentThread().isInterrupted) {
-                            break
-                        }
                         val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered > 0) {
                             if (needsFadeIn) {
-                                val rampFrames = minOf(framesRendered, 144)
+                                val rampFrames = minOf(framesRendered, 96)
                                 for (f in 0 until rampFrames) {
                                     val g = f.toFloat() / rampFrames.toFloat()
                                     shortBuf[f * 2] = (shortBuf[f * 2] * g).toInt().toShort()

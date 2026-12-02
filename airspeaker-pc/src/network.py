@@ -190,7 +190,7 @@ def get_active_broadcast_targets(port: int = AUDIO_PORT) -> List[tuple]:
 # Bounded audio frame ring buffer (lock-free via queue)
 # ---------------------------------------------------------------------------
 
-QUEUE_MAX_FRAMES = 16  # ~80ms bounded cushion at 5ms/frame (absorbs 20ms WASAPI callback bursts)
+QUEUE_MAX_FRAMES = 24  # ~120ms bounded cushion at 5ms/frame (absorbs Windows WASAPI/VB-CABLE bursts)
 
 
 class AudioQueue:
@@ -600,6 +600,12 @@ class UDPSender:
                     next_tick = time.monotonic()
                     continue
 
+                # Only discard truly extreme OS-sleep stalls (>100ms backlog); never chop normal WASAPI bursts
+                if self._audio_queue.qsize() > 20:
+                    while self._audio_queue.qsize() > 10:
+                        if self._audio_queue.get_nowait() is None:
+                            break
+
                 # Pull next audio frame; if empty, block up to `interval` (5ms) releasing the GIL
                 frame = self._audio_queue.get_nowait()
                 if frame is None:
@@ -669,18 +675,18 @@ class UDPSender:
                 if frame is not None:
                     next_tick += interval
                     now_after = time.monotonic()
-                    sleep_time = next_tick - now_after
                     q_depth = self._audio_queue.qsize()
-                    if q_depth >= 5:
-                        next_tick = now_after
+                    if q_depth >= 6:
+                        trim = 0.0010   # smoothly drain burst at +20% rate without back-to-back storms
+                    elif q_depth >= 3:
+                        trim = 0.0004   # gentle catch-up to keep latency low
                     else:
-                        if q_depth >= 3:
-                            sleep_time = min(sleep_time, interval * 0.5)
-                        if sleep_time > 0:
-                            time.sleep(sleep_time)
-                        elif sleep_time < -(interval * 2.0):
-                            # Re-anchor when behind by >2 frames so bursts don't pile up after OS pause
-                            next_tick = now_after
+                        trim = 0.0
+                    sleep_time = (next_tick - now_after) - trim
+                    if sleep_time > 0:
+                        time.sleep(sleep_time)
+                    elif sleep_time < -(interval * 2.0):
+                        next_tick = now_after
         finally:
             clear_timer_resolution(1)
 

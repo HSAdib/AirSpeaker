@@ -298,24 +298,34 @@ def list_loopback_devices() -> List[dict]:
                 except Exception:
                     pass
 
+            deferred_16ch = []
             for i in range(pa.get_device_count()):
                 try:
                     info = pa.get_device_info_by_index(i)
                     is_loopback = info.get("isLoopbackDevice", False)
                     if is_loopback:
+                        dev_name = info.get("name", f"Device {i}")
+                        name_low = dev_name.lower()
+                        is_16ch = ("16ch" in name_low or "cable in 16" in name_low)
                         entry = {
                             "index": i,
-                            "name": info.get("name", f"Device {i}"),
+                            "name": dev_name,
                             "sample_rate": int(info.get("defaultSampleRate", TARGET_RATE)),
                             "channels": max(1, int(info.get("maxInputChannels", 2))),
-                            "is_default": (i == default_loopback_idx),
+                            "is_default": (i == default_loopback_idx and not is_16ch),
                         }
-                        if i == default_loopback_idx:
+                        if is_16ch:
+                            deferred_16ch.append(entry)
+                        elif i == default_loopback_idx:
                             devices.insert(0, entry)
                         else:
                             devices.append(entry)
                 except Exception:
                     continue
+            if deferred_16ch:
+                if not devices:
+                    deferred_16ch[0]["is_default"] = True
+                devices.extend(deferred_16ch)
 
             if _IS_MAC and not devices:
                 virtual_keywords = ("blackhole", "soundflower", "loopback", "virtual", "airspeaker", "air speaker", "aggregate", "multi-output")
