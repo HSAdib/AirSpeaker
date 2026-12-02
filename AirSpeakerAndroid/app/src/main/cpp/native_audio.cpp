@@ -2,6 +2,9 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <sys/resource.h>
+#endif
 #include <android/log.h>
 #include <cmath>
 #include <algorithm>
@@ -208,7 +211,7 @@ bool NativeAudioEngine::openOboeStream() {
 
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
-        int32_t targetStreamFrames = btActive ? std::max(burst * 2, 1920) : std::max(burst * 2, 480);
+        int32_t targetStreamFrames = btActive ? std::max(burst * 2, 1920) : std::max(burst * 3, 480);
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }
@@ -537,6 +540,9 @@ int32_t NativeAudioEngine::getOutputBackendType() const {
 }
 
 void NativeAudioEngine::socketReceiverLoop() {
+#ifdef __ANDROID__
+    setpriority(PRIO_PROCESS, 0, -16);
+#endif
     uint8_t buffer[4096];
     struct sockaddr_in client_addr{};
     socklen_t client_len = sizeof(client_addr);

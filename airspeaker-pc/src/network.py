@@ -190,7 +190,7 @@ def get_active_broadcast_targets(port: int = AUDIO_PORT) -> List[tuple]:
 # Bounded audio frame ring buffer (lock-free via queue)
 # ---------------------------------------------------------------------------
 
-QUEUE_MAX_FRAMES = 10  # ~50ms low-latency cushion at 5ms/frame (Gaming / Low-latency default)
+QUEUE_MAX_FRAMES = 16  # ~80ms bounded cushion at 5ms/frame (absorbs 20ms WASAPI callback bursts)
 
 
 class AudioQueue:
@@ -670,11 +670,17 @@ class UDPSender:
                     next_tick += interval
                     now_after = time.monotonic()
                     sleep_time = next_tick - now_after
-                    if sleep_time > 0:
-                        time.sleep(sleep_time)
-                    elif sleep_time < -0.040:
-                        # Only re-anchor if more than 40ms (8 frames) behind
+                    q_depth = self._audio_queue.qsize()
+                    if q_depth >= 5:
                         next_tick = now_after
+                    else:
+                        if q_depth >= 3:
+                            sleep_time = min(sleep_time, interval * 0.5)
+                        if sleep_time > 0:
+                            time.sleep(sleep_time)
+                        elif sleep_time < -(interval * 2.0):
+                            # Re-anchor when behind by >2 frames so bursts don't pile up after OS pause
+                            next_tick = now_after
         finally:
             clear_timer_resolution(1)
 

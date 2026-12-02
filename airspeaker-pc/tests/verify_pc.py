@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.5.1")
+        self.assertEqual(version.APP_VERSION, "1.5.2")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2406,6 +2406,64 @@ class RegressionFixesTest(unittest.TestCase):
         )
         self.assertEqual(chosen_idx, 2)
         self.assertIn("Stereo", chosen_name)
+
+    # 12. AudioQueue capacity=16 and UDPSender queue-aware catch-up without overflow drops
+    def test_udp_sender_queue_aware_catchup_no_overflow(self):
+        import threading
+        import network
+        from protocol import SILENCE_PCM_5MS, CODEC_PCM16
+
+        self.assertEqual(network.QUEUE_MAX_FRAMES, 16)
+        q = network.AudioQueue()
+        self.assertEqual(q.maxsize, 16)
+
+        rx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rx_sock.bind(("127.0.0.1", 0))
+        rx_sock.settimeout(0.5)
+        port = rx_sock.getsockname()[1]
+
+        received = []
+        stop_ev = threading.Event()
+
+        def _recv_loop():
+            while not stop_ev.is_set():
+                try:
+                    data, _ = rx_sock.recvfrom(4096)
+                    received.append(data)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+        t_rx = threading.Thread(target=_recv_loop, daemon=True)
+        t_rx.start()
+
+        sender = network.UDPSender(audio_queue=q)
+        sender.configure(target_ip="127.0.0.1", target_port=port, codec=CODEC_PCM16, frame_ms=5)
+
+        # Pre-load a 12-frame WASAPI burst (fits inside QUEUE_MAX_FRAMES=16 with 0 overflow drops)
+        for _ in range(12):
+            q.put(SILENCE_PCM_5MS)
+        self.assertEqual(q.capture_overflow_drops, 0)
+
+        sender.start()
+        try:
+            # Push 8 more frames while sender drains the burst queue-awarely
+            for _ in range(8):
+                q.put(SILENCE_PCM_5MS)
+                time.sleep(0.004)
+
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline and len(received) < 20:
+                time.sleep(0.01)
+
+            self.assertEqual(q.capture_overflow_drops, 0)
+            self.assertGreaterEqual(len(received), 20)
+        finally:
+            sender.stop()
+            stop_ev.set()
+            rx_sock.close()
+            t_rx.join(timeout=1.0)
 
 
 def main() -> None:

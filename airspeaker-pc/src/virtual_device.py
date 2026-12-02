@@ -136,7 +136,7 @@ def setup_macos_virtual_audio() -> Tuple[bool, str]:
     pkg_url = "https://existential.audio/downloads/BlackHole2ch-0.6.0.pkg"
     pkg_path = Path("/tmp/BlackHole2ch.pkg")
     try:
-        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.5.1"})
+        req = urllib.request.Request(pkg_url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AirSpeaker/1.5.2"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             pkg_path.write_bytes(resp.read())
         subprocess.Popen(["open", str(pkg_path)])
@@ -460,7 +460,7 @@ def _discover_vbcable_download_urls() -> List[str]:
         req = urllib.request.Request(
             VBCABLE_PAGE_URL,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.5.1",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.5.2",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
         )
@@ -494,7 +494,7 @@ def _download_vbcable_driver(target_dir: Path) -> Optional[Path]:
             req = urllib.request.Request(
                 url,
                 headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.5.1",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 AirSpeaker/1.5.2",
                     "Referer": VBCABLE_PAGE_URL,
                 },
             )

@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.2] - 2026-12-02
+
+### Fixed
+- **Android JitterBuffer Stutter/Hitching Regression (`jitter_buffer.h`, `jitter_buffer.cpp`, `native_audio.cpp`)**:
+  - **Reorder Hold Starvation Cushion & Tighter Limits**: Raised `urgentDecodeFrames` safety floor (`>= 480` frames wired except manual `<= 15 ms`, `max(obsFrames + 480, 1440)` BT auto) and tightened reorder hold (`aheadSpan <= 3`, `waitMs < 20 ms` wired / `35 ms` BT) so single-packet losses trigger Opus In-Band FEC / PLC immediately without draining the PCM ring dry.
+  - **Two-Tier Drift Trimming with Hysteresis**: Separated immediate Tier 1 stall-backlog protection (`emergencyHeadroomMs`) from gentle Tier 2 sustained clock-drift trimming (`gentleHeadroomMs` sustained `>= 400 ms`, `1` packet every `150 ms` only when `begin == mExpectedSeq`), eliminating audio chops on momentary 20–30 ms Wi-Fi bursts.
+  - **Auto Buffer Ring Split, Real Underrun Adaptation & Prebuffer Dropout Fix**: Restored burst-safe `720–960` frame wired Auto ring split (`15–30 ms` ring in manual `>= 25 ms`, preserving exact `10 ms` manual precision), added real PCM ring underrun adaptation (`+10 ms` per `400 ms` up to `160 ms` in Auto mode), removed hair-trigger mid-stream prebuffer re-entry (requiring `sinceLastRxMs >= 80 ms` or `mConsecutiveLosses >= 8`), elevated Android worker/receiver thread priority (`setpriority(..., -16)`), lowered decode sleep from `2 ms` to `1 ms` when packets are queued, and sized wired Oboe streams to `max(burst * 3, 480)`.
+- **PC `UDPSender` Queue-Aware Pacing (`airspeaker-pc/src/network.py`)**:
+  - Raised `QUEUE_MAX_FRAMES` from `10` to `16` and made `UDPSender._run()` sleep queue-aware (`q_depth >= 5` skips sleep and re-anchors; `q_depth >= 3` caps sleep to `0.5 * interval`; re-anchors when behind by `> 2 * interval`) to drain WASAPI/EQ/Opus bursts without `AudioQueue` overflow drops.
+
 ## [1.5.1] - 2026-12-02
 
 ### Fixed

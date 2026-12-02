@@ -1072,6 +1072,115 @@ void testBluetoothStallDriftTrimming() {
     TEST_PASS("testBluetoothStallDriftTrimming");
 }
 
+void testAutoModeAdaptsOnRingUnderrun() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(false);
+    jb.setAutoMode(true);
+    jb.setTargetBufferMs(30.0f);
+
+    // Feed 6 x 5ms packets (30ms) so prebuffering exits cleanly with 0 lost packets
+    for (uint32_t seq = 0; seq < 6; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(6000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 30.0f) < 0.01f,
+                "Initial auto mode target must start at 30ms");
+
+    // Force a mid-stream PCM ring underrun with 0 packet loss
+    std::vector<int16_t> pcm;
+    const size_t occupied = jb.getRingOccupiedFramesForTest();
+    TEST_ASSERT(occupied >= 720, "Ring should be filled to >= 15ms lowWater before underrun test");
+    pullFrames(jb, pcm, occupied + 240);
+    TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 240, "Expected 240 underrun frames");
+
+    jb.processPacketsForTest();
+    JitterStatsSnapshot stats = jb.getStatsSnapshot();
+    TEST_ASSERT(stats.lostPackets == 0, "Pure ring underrun must report 0 lost packets");
+    TEST_ASSERT(std::fabs(stats.targetMs - 40.0f) < 0.01f,
+                "Auto mode must adapt targetMs upward by +10ms on PCM ring underrun");
+
+    TEST_PASS("testAutoModeAdaptsOnRingUnderrun");
+}
+
+void testSinglePacketLossDoesNotDrainRing() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(false);
+    jb.setAutoMode(false);
+    jb.setTargetBufferMs(80.0f); // Manual 80ms mode
+
+    // Feed 8 x 10ms packets (0..7 = 80ms) to exit prebuffering
+    for (uint32_t seq = 0; seq < 8; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(7000 + seq), /*frameMs=*/10);
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    // Drop packet 8 while packets 9..13 (N+1..N+5) arrive
+    for (uint32_t seq = 9; seq <= 13; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(7000 + seq), /*frameMs=*/10);
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+
+    std::vector<int16_t> pcm;
+    for (int step = 0; step < 14; ++step) {
+        size_t got = pullFrames(jb, pcm, 480);
+        TEST_ASSERT(got == 480, "Expected 10ms (480 frames) read without draining ring dry");
+        jb.processPacketsForTest();
+        if (step < 12) {
+            TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 480,
+                        "Ring must not drain below urgentDecodeFrames (480) during single-packet loss");
+        }
+    }
+
+    JitterStatsSnapshot stats = jb.getStatsSnapshot();
+    TEST_ASSERT(stats.pcmRingUnderrunFrames == 0,
+                "Single-packet loss with N+1..N+5 present must have zero ring underruns");
+    TEST_ASSERT(stats.lostPackets == 1 && stats.concealedPackets == 1,
+                "Missing packet 8 must trigger exactly 1 concealment");
+
+    TEST_PASS("testSinglePacketLossDoesNotDrainRing");
+}
+
+void testTransientWifiBurstNotPrematurelyTrimmed() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(false);
+    jb.setAutoMode(false);
+    jb.setTargetBufferMs(80.0f);
+
+    // Prebuffer 16 x 5ms packets (80ms)
+    for (uint32_t seq = 0; seq < 16; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(8000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    TEST_ASSERT(jb.getStatsSnapshot().intentionalDriftDrops == 0,
+                "Normal prebuffer must have 0 drift drops");
+
+    // Momentary +20ms Wi-Fi burst (100ms total queued vs 80ms target): must NOT prematurely trim
+    for (uint32_t seq = 16; seq < 20; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(8000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    TEST_ASSERT(jb.getStatsSnapshot().intentionalDriftDrops == 0,
+                "Momentary +20ms Wi-Fi burst must not trigger premature drift drops");
+
+    // True stall flood (>200ms total queued): Tier 1 emergency trim must fire immediately
+    for (uint32_t seq = 20; seq < 60; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(8000 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    JitterStatsSnapshot stats = jb.getStatsSnapshot();
+    TEST_ASSERT(stats.intentionalDriftDrops > 0,
+                "Stall flood (>200ms) must trigger immediate Tier 1 emergency trim");
+    TEST_ASSERT(stats.bufferMs <= 145.0f,
+                "Tier 1 emergency trim must keep stall backlog bounded");
+
+    TEST_PASS("testTransientWifiBurstNotPrematurelyTrimmed");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -1083,6 +1192,9 @@ void runJitterBufferTests() {
     testJitterBufferStartOrderAndFastPps();
     testManual10msTargetPrecision();
     testBluetoothStallDriftTrimming();
+    testAutoModeAdaptsOnRingUnderrun();
+    testSinglePacketLossDoesNotDrainRing();
+    testTransientWifiBurstNotPrematurelyTrimmed();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

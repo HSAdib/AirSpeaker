@@ -186,6 +186,12 @@ private:
     int mLastFrameSamplesPerCh{240};
     int mConsecutiveLosses{0};
     bool mCrossfadeNextFrame{false};
+    uint64_t mLastObservedRingUnderrunFrames{0};
+    bool mHasMissingSeqTracked{false};
+    uint64_t mMissingSeqTracked{0};
+    int64_t mMissingSeqStartMs{0};
+    int64_t mExcessBufferSinceMs{0};
+    int64_t mLastGentleTrimMs{0};
     std::vector<int16_t> mLastValidFrame;
     OpusDecoderWrapper mOpusDecoder;
 
