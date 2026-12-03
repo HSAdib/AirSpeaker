@@ -683,15 +683,15 @@ class UDPSender:
                     next_tick = time.monotonic()
                     continue
 
-                # Only discard truly extreme OS-sleep stalls (>100ms backlog); never chop normal WASAPI bursts
-                if self._audio_queue.qsize() > 20:
-                    while self._audio_queue.qsize() > 10:
-                        if self._audio_queue.get_nowait() is None:
-                            break
+                # Never bulk-drop normal WASAPI bursts. AudioQueue(maxsize=24) already
+                # handles true overflow drop-oldest one frame at a time; smooth slewing below
+                # drains bursts without punching a 50 ms audible hole.
 
                 # Pull next audio frame; if empty, block up to `interval` (5ms) releasing the GIL
+                waited_on_empty = False
                 frame = self._audio_queue.get_nowait()
                 if frame is None:
+                    waited_on_empty = True
                     frame = self._audio_queue.get(timeout=interval)
 
                 now = time.monotonic()
@@ -756,15 +756,18 @@ class UDPSender:
                     pps_window_start = now_stat
 
                 if frame is not None:
-                    next_tick += interval
+                    if waited_on_empty:
+                        next_tick = now + interval
+                    else:
+                        next_tick += interval
                     now_after = time.monotonic()
                     q_depth = self._audio_queue.qsize()
                     if q_depth >= 8:
-                        # Actually advance next_tick (-20% = 4.0ms/pkt) so bursts/clock drift drain smoothly
-                        next_tick -= interval * 0.20
+                        next_tick -= interval * 0.18
                     elif q_depth >= 4:
-                        # Gently advance next_tick (-8% = 4.6ms/pkt) to settle queue back to 1-2 frames
-                        next_tick -= interval * 0.08
+                        next_tick -= interval * 0.10
+                    elif q_depth >= 3:
+                        next_tick -= interval * 0.04
                     elif q_depth == 0 and next_tick < now_after:
                         next_tick = now_after
                     sleep_time = next_tick - now_after

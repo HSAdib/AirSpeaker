@@ -989,43 +989,95 @@ void testJitterBufferStartOrderAndFastPps() {
 }
 
 void testManual10msTargetPrecision() {
-    JitterBuffer jb;
-    jb.setAutoMode(false);
-    jb.setTargetBufferMs(10.0f);
-    // Simulate a one-time 960-frame callback followed by 240-frame callbacks (must decay, never latch)
-    jb.observeCallbackFrames(960);
-    for (int i = 0; i < 6; ++i) {
-        jb.observeCallbackFrames(240);
+    std::vector<int16_t> pcm;
+
+    // (a) Wired obsFrames = 240 at Manual 10 ms:
+    // targetMs == 10.0f, ring == 480 frames (10 ms), pullFrames(240) == 240, underrunFrames == 0.
+    {
+        JitterBuffer jb;
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(10.0f);
+        jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+        for (uint32_t seq = 0; seq < 20; ++seq) {
+            auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(4000 + seq));
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+
+        JitterStatsSnapshot stats = jb.getStatsSnapshot();
+        TEST_ASSERT(std::fabs(stats.targetMs - 10.0f) < 0.01f,
+                    "Manual 10ms wired (obsFrames=240) must report exact 10.0ms target");
+        TEST_ASSERT(jb.getRingOccupiedFramesForTest() == 480,
+                    "Manual 10ms wired (obsFrames=240) must fill ring to exactly 480 frames (10ms)");
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240,
+                    "Manual 10ms wired must return full 240 frames");
+        TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
+                    "Manual 10ms wired (obsFrames=240) must have 0 underruns");
     }
 
-    // Even with a fresh 960-frame burst, manual 10ms mode must stay at 10.0ms (never inflated to 50ms)
-    jb.observeCallbackFrames(960);
-    for (uint32_t seq = 0; seq < 20; ++seq) {
-        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(4000 + seq));
-        jb.pushPacket(pkt.data(), pkt.size());
+    // (b) Wired large callback obsFrames = 960 at Manual 10 ms:
+    // targetMs == 10.0f, ring >= 1200 frames, pullFrames(960) == 960, underrunFrames == 0.
+    {
+        JitterBuffer jb;
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(10.0f);
+        jb.observeCallbackFrames(960);
+        for (uint32_t seq = 0; seq < 20; ++seq) {
+            auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(4100 + seq));
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+
+        JitterStatsSnapshot stats = jb.getStatsSnapshot();
+        TEST_ASSERT(std::fabs(stats.targetMs - 10.0f) < 0.01f,
+                    "Manual 10ms wired with large callback must keep displayed target at 10.0ms");
+        TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 1200,
+                    "Manual 10ms wired (obsFrames=960) must satisfy callback safety floor >= 1200 frames");
+        TEST_ASSERT(pullFrames(jb, pcm, 960) == 960,
+                    "Manual 10ms wired (obsFrames=960) must return full 960 frames");
+        TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
+                    "Manual 10ms wired (obsFrames=960) must have 0 underruns");
     }
-    jb.processPacketsForTest();
 
-    JitterStatsSnapshot stats = jb.getStatsSnapshot();
-    TEST_ASSERT(std::fabs(stats.targetMs - 10.0f) < 0.01f,
-                "Manual 10ms target must never be silently clamped to 50ms");
-    TEST_ASSERT(jb.getRingOccupiedFramesForTest() <= 480,
-                "Manual 10ms mode must keep ring occupancy <= 10ms (480 frames)");
-    TEST_ASSERT(stats.bufferMs <= 20.0f,
-                "Manual 10ms mode must keep total queued buffer around ~10-15ms");
+    // (c) Bluetooth onRouteChanged(true, 1920) at Manual 10 ms:
+    // targetMs == 10.0f, ring >= 2160 frames, pullFrames(1920) == 1920, underrunFrames == 0, non-zero audio.
+    {
+        JitterBuffer jb;
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(10.0f);
+        jb.onRouteChanged(/*isBluetooth=*/true, /*burstFrames=*/1920);
+        for (uint32_t seq = 0; seq < 30; ++seq) {
+            auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(4200 + seq));
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
 
-    // Bluetooth + Manual mode must also honor exact 10ms target
-    jb.setBluetoothMode(true);
-    jb.processPacketsForTest();
-    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 10.0f) < 0.01f,
-                "Manual mode on Bluetooth must honor exact 10ms target");
+        JitterStatsSnapshot stats = jb.getStatsSnapshot();
+        TEST_ASSERT(std::fabs(stats.targetMs - 10.0f) < 0.01f,
+                    "Manual 10ms on Bluetooth must report 10.0ms target");
+        TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 2160,
+                    "Manual 10ms on Bluetooth (burst=1920) must buffer >= 2160 frames without Tier-1 deadlock");
+        TEST_ASSERT(pullFrames(jb, pcm, 1920) == 1920,
+                    "Manual 10ms on Bluetooth must pull full 1920 frames");
+        TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
+                    "Manual 10ms on Bluetooth must have 0 underruns");
+        bool hasNonZero = false;
+        for (int16_t s : pcm) {
+            if (s != 0) {
+                hasNonZero = true;
+                break;
+            }
+        }
+        TEST_ASSERT(hasNonZero,
+                    "Manual 10ms on Bluetooth must open mPlayingAudio and output real non-zero audio");
 
-    // Auto mode on Bluetooth uses the 60ms adaptive floor
-    jb.setAutoMode(true);
-    jb.setTargetBufferMs(20.0f);
-    jb.processPacketsForTest();
-    TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 60.0f) < 0.01f,
-                "Auto mode on Bluetooth must use 60ms adaptive floor");
+        // (d) Auto mode on Bluetooth uses the 80ms adaptive floor
+        jb.setAutoMode(true);
+        jb.setTargetBufferMs(20.0f);
+        jb.processPacketsForTest();
+        TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 80.0f) < 0.01f,
+                    "Auto mode on Bluetooth must use 80ms adaptive floor");
+    }
 
     TEST_PASS("testManual10msTargetPrecision");
 }
@@ -1037,17 +1089,17 @@ void testBluetoothStallDriftTrimming() {
     jb.setTargetBufferMs(30.0f);
     jb.onRouteChanged(/*isBluetooth=*/true, /*burstFrames=*/960);
 
-    // Feed 14 packets (70ms) so prebuffering exits and fills BT lowWaterFrames
-    for (uint32_t seq = 0; seq < 14; ++seq) {
+    // Feed 16 packets (80ms) so prebuffering exits and fills BT lowWaterFrames
+    for (uint32_t seq = 0; seq < 16; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(5000 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
     }
     jb.processPacketsForTest();
     const size_t stalledRingFrames = jb.getRingOccupiedFramesForTest();
-    TEST_ASSERT(stalledRingFrames >= 960, "BT playback must fill ring before simulated stall");
+    TEST_ASSERT(stalledRingFrames >= 1920, "BT playback must fill ring before simulated stall");
 
     // Simulate sink stall (drain ZERO frames) while flooding 220 packets (1100ms)
-    for (uint32_t seq = 14; seq < 234; ++seq) {
+    for (uint32_t seq = 16; seq < 236; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(5000 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
     }
@@ -1056,18 +1108,18 @@ void testBluetoothStallDriftTrimming() {
     JitterStatsSnapshot stats = jb.getStatsSnapshot();
     TEST_ASSERT(stats.intentionalDriftDrops > 150,
                 "Unconditional drift trimming must discard stale packets during BT stall");
-    TEST_ASSERT(stats.bufferMs <= 110.0f,
-                "BT stall queue must stay near target (~60-95ms), never >1000-2000ms");
+    TEST_ASSERT(stats.bufferMs <= 135.0f,
+                "BT stall queue must stay near target (~80-125ms), never >1000-2000ms");
 
     // Drain ring, push live packets, and verify playout resumes live without >2000ms backlog
     std::vector<int16_t> pcm;
     pullFrames(jb, pcm, stalledRingFrames);
-    for (uint32_t seq = 234; seq < 250; ++seq) {
+    for (uint32_t seq = 236; seq < 252; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(5000 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
     }
     jb.processPacketsForTest();
-    TEST_ASSERT(jb.getStatsSnapshot().bufferMs <= 110.0f,
+    TEST_ASSERT(jb.getStatsSnapshot().bufferMs <= 135.0f,
                 "Post-stall BT resume must stay live without stale backlog");
 
     TEST_PASS("testBluetoothStallDriftTrimming");
@@ -1242,7 +1294,7 @@ void testPrebufferGateNoIdleUnderrunsAndFullRing() {
     jb.setAutoMode(true);
     jb.setTargetBufferMs(30.0f);
 
-    // Push only 2 x 5ms packets (10ms) against 60ms BT auto target -> remains prebuffering
+    // Push only 2 x 5ms packets (10ms) against 80ms BT auto target -> remains prebuffering
     for (uint32_t seq = 0; seq < 2; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9500 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
@@ -1257,8 +1309,8 @@ void testPrebufferGateNoIdleUnderrunsAndFullRing() {
     TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
                 "Idle/prebuffering readAudio calls must not increment underrunFrames()");
 
-    // Complete 12 packets (60ms total) so prebuffering exits and fills PCM ring
-    for (uint32_t seq = 2; seq < 12; ++seq) {
+    // Complete 16 packets (80ms total) so prebuffering exits and fills PCM ring
+    for (uint32_t seq = 2; seq < 16; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9500 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
     }
@@ -1285,6 +1337,68 @@ void testPrebufferGateNoIdleUnderrunsAndFullRing() {
     TEST_PASS("testPrebufferGateNoIdleUnderrunsAndFullRing");
 }
 
+void testManual10msNoReorderStallAndTightBuffer() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(false);
+    jb.setAutoMode(false);
+    jb.setTargetBufferMs(10.0f);
+    jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+
+    // Prebuffer 2 x 5ms packets (0, 1 = 10ms) -> fills ring to 480 frames, opens mPlayingAudio
+    for (uint32_t seq = 0; seq < 2; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9800 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    std::vector<int16_t> pcm;
+    // Steady 5ms cadence: pull 0, push 2,3; pull 1, push 5 (skip 4!); pull 2, push 6 -> queue stays <= 15ms (< 22ms Tier-1 cap)
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 0");
+    jb.pushPacket(makeTaggedPcmPacket(2, 9802).data(), makeTaggedPcmPacket(2, 9802).size());
+    jb.pushPacket(makeTaggedPcmPacket(3, 9803).data(), makeTaggedPcmPacket(3, 9803).size());
+    jb.processPacketsForTest();
+
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 1");
+    jb.pushPacket(makeTaggedPcmPacket(5, 9805).data(), makeTaggedPcmPacket(5, 9805).size());
+    jb.processPacketsForTest();
+
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 2");
+    jb.pushPacket(makeTaggedPcmPacket(6, 9806).data(), makeTaggedPcmPacket(6, 9806).size());
+    jb.processPacketsForTest();
+
+    // Verify immediate concealment of seq 4 on the very first pass (0 reorder stall)
+    JitterStatsSnapshot statsMid = jb.getStatsSnapshot();
+    TEST_ASSERT(statsMid.lostPackets == 1 && statsMid.concealedPackets == 1,
+                "Manual 10ms must immediately conceal single dropped packet without waiting");
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() == 480,
+                "Immediate concealment must refill ring to 480 frames with 0 reorder stall");
+
+    // Drain remaining frames (seq 3, concealed 4, seq 5, seq 6)
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 3");
+    jb.processPacketsForTest();
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull concealed seq 4");
+    jb.processPacketsForTest();
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 5");
+    TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 6");
+    TEST_ASSERT(jb.getStatsSnapshot().pcmRingUnderrunFrames == 0,
+                "Manual 10ms immediate concealment must yield 0 ring underruns");
+
+    // Flood 20 packets (100ms) -> Tier-1 emergency trim must cap total buffer <= 22.0ms
+    for (uint32_t seq = 7; seq < 27; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9800 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    JitterStatsSnapshot statsFlood = jb.getStatsSnapshot();
+    TEST_ASSERT(statsFlood.intentionalDriftDrops > 0,
+                "Manual 10ms flood must trigger Tier-1 emergency trim");
+    TEST_ASSERT(statsFlood.bufferMs <= 22.0f,
+                "Manual 10ms Tier-1 trim must cap floods to <= 22.0ms");
+
+    TEST_PASS("testManual10msNoReorderStallAndTightBuffer");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -1302,6 +1416,7 @@ void runJitterBufferTests() {
     testTransientWifiBurstNotPrematurelyTrimmed();
     testManual80msScalesRingBuffer();
     testPrebufferGateNoIdleUnderrunsAndFullRing();
+    testManual10msNoReorderStallAndTightBuffer();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

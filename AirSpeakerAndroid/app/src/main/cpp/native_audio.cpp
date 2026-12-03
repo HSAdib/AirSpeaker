@@ -211,7 +211,11 @@ bool NativeAudioEngine::openOboeStream() {
 
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
-        int32_t targetStreamFrames = btActive ? std::max(burst * 4, 2880) : std::max(burst * 4, 960);
+        int32_t targetStreamFrames = btActive
+            ? std::max(burst * 4, 2880)
+            : (perf == oboe::PerformanceMode::LowLatency
+                   ? std::max(burst * 2, 240)
+                   : std::max(burst * 3, 720));
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }

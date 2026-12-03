@@ -220,10 +220,10 @@ class AudioStreamService : Service() {
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
-        val framesPerBlock = 480 // 10ms writes into an 80ms BT / 40ms wired AudioTrack kernel FIFO
+        val framesPerBlock = 480 // 10ms writes into a 120ms BT / 40ms wired AudioTrack kernel FIFO
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
-        val targetBufSize = (sampleRate * 4 * (if (btActive) 80 else 40)) / 1000
+        val targetBufSize = (sampleRate * 4 * (if (btActive) 120 else 40)) / 1000
         val bufSize = maxOf(minBufSize, targetBufSize)
 
         val builder = AudioTrack.Builder()
@@ -278,18 +278,14 @@ class AudioStreamService : Service() {
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
                 val framesPerBlock = 480
 
-                val primeTrackFifo: (AudioTrack, Boolean) -> Int = { targetTrack, isBt ->
-                    val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-                        .coerceAtLeast(framesPerBlock * 4 * 2)
-                    val targetBufSize = (sampleRate * 4 * (if (isBt) 80 else 40)) / 1000
-                    val bufSize = maxOf(minBufSize, targetBufSize)
+                val primePlayingTrackFifo: (AudioTrack, Boolean) -> Unit = { targetTrack, isBt ->
                     val primeShorts = ShortArray(framesPerBlock * 2)
-                    val maxPrimeBlocks = (bufSize / (framesPerBlock * 4)).coerceIn(2, 12)
-                    for (p in 0 until maxPrimeBlocks) {
-                        val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_NON_BLOCKING)
-                        if (w < primeShorts.size) break
+                    val primeBlocks = if (isBt) 6 else 2 // 60ms BT cushion inside 120ms FIFO; 20ms wired inside 40ms FIFO
+                    for (p in 0 until primeBlocks) {
+                        if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
+                        val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
+                        if (w <= 0) break
                     }
-                    bufSize
                 }
 
                 var track: AudioTrack? = null
@@ -305,13 +301,12 @@ class AudioStreamService : Service() {
                         audioTrackInstance = track
                     }
 
-                    // Pre-fill AudioTrack's internal FIFO with silence BEFORE play() so it runs
-                    // hardware-clocked at 1.0x real-time and never vacuums JitterBuffer's prebuffer.
-                    val bufSize = primeTrackFifo(track, btActive)
-
                     track.play()
+                    // Prime AudioTrack's FIFO immediately after play() using blocking writes so
+                    // hardware clocks cleanly without underrunning JitterBuffer on startup.
+                    primePlayingTrackFifo(track, btActive)
                     activeBackendLabel = if (btActive) "BT • AudioTrack" else "AudioTrack"
-                    Log.i(TAG, "AudioTrack started (primed): sessionId=${track.audioSessionId} label=$activeBackendLabel framesPerBlock=$framesPerBlock bufBytes=$bufSize")
+                    Log.i(TAG, "AudioTrack started (primed): sessionId=${track.audioSessionId} label=$activeBackendLabel framesPerBlock=$framesPerBlock bufFrames=${track.bufferSizeInFrames}")
                     serviceHandler.post { updateAudioEffects() }
 
                     val shortBuf = ShortArray(framesPerBlock * 2)
@@ -349,8 +344,8 @@ class AudioStreamService : Service() {
                                             }
                                         }
                                         if (track != null) {
-                                            primeTrackFifo(track, latestBt)
                                             track.play()
+                                            primePlayingTrackFifo(track, latestBt)
                                             consecutiveErrors = 0
                                             serviceHandler.post { updateAudioEffects() }
                                         } else {

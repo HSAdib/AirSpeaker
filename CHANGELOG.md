@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.5] - 2026-12-03
+
+### Fixed
+- **PC Capture & Smooth Phase-Locked UDP Pacing (`airspeaker-pc/src/audio_capture.py`, `network.py`)**:
+  - Reverted `frames_per_buffer` open order in `AudioCapture._open_pyaudio_capture_locked()` back to `(chunk, 0)` so Windows WASAPI loopback opens at its minimum native period.
+  - Removed the `> 20 -> 10` bulk-drop block in `UDPSender._run()`, added `waited_on_empty` phase re-anchoring when waking from idle, and replaced pacing slewing with bounded 3-tier slewing (`-18%` / `-10%` / `-4%`).
+- **Android Oboe 10 ms FIFO & Bluetooth `AudioTrack` Playback (`native_audio.cpp`, `AudioStreamService.kt`)**:
+  - Sized non-Bluetooth Oboe streams to `max(burst * 2, 240)` in `PerformanceMode::LowLatency` and `max(burst * 3, 720)` in `PerformanceMode::None`.
+  - Raised Bluetooth `AudioTrack` kernel FIFO from `80 ms` to `120 ms` (keeping `40 ms` wired and `framesPerBlock = 480`) and replaced pre-`play()` `WRITE_NON_BLOCKING` priming with post-`play()` `WRITE_BLOCKING` `primePlayingTrackFifo` (`6` BT / `2` wired blocks) on initial startup and dead-track recovery.
+- **Android `JitterBuffer` Unified Callback Floor & Deadlock-Free Drift Control (`jitter_buffer.cpp`)**:
+  - Raised the Bluetooth Auto floor from `60.0f` to `80.0f`, triggered a clean stream reset on Bluetooth mode changes in `setBluetoothMode()`, and enabled `mCrossfadeNextFrame` on ring underrun recovery.
+  - Separated physical `callbackFloor = obsFrames + packetFrames` from displayed `targetMs`, introduced `safetyMs` and `operationalTargetMs = max(effectiveTargetMs, safetyMs)` across prebuffering and two-tier drift control (`gentleSustainMs`, `dropSamples`), disabled reorder stall for Manual `<= 15 ms` without resetting missing-packet timers on consecutive losses, and gated `mPlayingAudio` until `getOccupiedFrames() >= lowWaterFrames`.
+
 ## [1.5.4] - 2026-12-03
 
 ### Fixed

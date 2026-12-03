@@ -108,7 +108,7 @@ void JitterBuffer::reset() {
     bool isAuto = mAutoMode.load(std::memory_order_relaxed);
     bool isBt = mBluetoothMode.load(std::memory_order_acquire);
     float baseline = isAuto
-        ? (isBt ? std::max(cfg, 60.0f) : std::max(cfg, 40.0f))
+        ? (isBt ? std::max(cfg, 80.0f) : std::max(cfg, 40.0f))
         : cfg;
     mLocalTargetBufferMs = baseline;
     mLastAppliedConfiguredTargetMs = cfg;
@@ -256,7 +256,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     float configured = std::clamp(mConfiguredTargetBufferMs.load(std::memory_order_relaxed), 10.0f, 200.0f);
     if (!autoMode || configured != mLastAppliedConfiguredTargetMs) {
         mLocalTargetBufferMs = autoMode
-            ? (btMode ? std::max(configured, 60.0f) : std::max(configured, 40.0f))
+            ? (btMode ? std::max(configured, 80.0f) : std::max(configured, 40.0f))
             : configured;
         mLastAppliedConfiguredTargetMs = configured;
     }
@@ -265,6 +265,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     uint64_t curRingUnderruns = mPcmRingBuffer.underrunFrames();
     if (!mIsPrebuffering && mHasPlayedAudio && curRingUnderruns > mLastObservedRingUnderrunFrames) {
         mLastObservedRingUnderrunFrames = curRingUnderruns;
+        mCrossfadeNextFrame = true;
         if (autoMode) {
             auto nowTp = std::chrono::steady_clock::now();
             auto sinceLastBumpMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowTp - mLastUnderrunAdaptTime).count();
@@ -281,33 +282,41 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     const size_t obsFrames = mObservedCallbackFrames.load(std::memory_order_relaxed);
 
     auto computeBufferingTargets = [&](size_t sr) -> std::pair<size_t, float> {
+        const size_t packetFrames = std::clamp<size_t>(
+            static_cast<size_t>(std::llround(
+                (static_cast<double>(sr) *
+                 std::clamp(mPacketDurationMs.load(std::memory_order_relaxed), 2.5f, 20.0f)) / 1000.0
+            )),
+            120,
+            960
+        );
+        const size_t callbackFloor = obsFrames + packetFrames;
+
         if (!autoMode) {
             float target = std::clamp(mLocalTargetBufferMs, 10.0f, 200.0f);
             size_t targetFrames = static_cast<size_t>(
                 std::llround((static_cast<double>(sr) * static_cast<double>(target)) / 1000.0)
             );
-            size_t lw;
-            if (target < 25.0f) {
-                lw = std::clamp<size_t>(targetFrames, 240, PcmRingBuffer::CAPACITY_FRAMES / 2);
-            } else {
-                size_t desiredRing = static_cast<size_t>(
-                    std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.65) / 1000.0)
-                );
-                lw = std::clamp<size_t>(
-                    std::max<size_t>(obsFrames * 2, desiredRing),
-                    960,
-                    6144
-                );
-            }
+            size_t desiredRing = (target < 25.0f)
+                ? static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.70) / 1000.0))
+                : static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.65) / 1000.0));
+            const size_t routeFloor = btMode
+                ? std::max<size_t>(1920, callbackFloor)
+                : ((target >= 25.0f) ? std::max<size_t>(960, std::max(callbackFloor, obsFrames * 2)) : callbackFloor);
+            size_t lw = std::clamp<size_t>(
+                std::max(routeFloor, (target <= 15.0f) ? targetFrames : desiredRing),
+                240,
+                6144
+            );
             return {lw, target};
         }
         if (btMode) {
-            float target = std::clamp(std::max(mLocalTargetBufferMs, 60.0f), 10.0f, 200.0f);
+            float target = std::clamp(std::max(mLocalTargetBufferMs, 80.0f), 10.0f, 200.0f);
             size_t desiredRing = static_cast<size_t>(
                 std::llround((static_cast<double>(sr) * std::min<double>(target * 0.65, 128.0)) / 1000.0)
             );
             size_t lw = std::clamp<size_t>(
-                std::max<size_t>(obsFrames * 2, std::max<size_t>(1920, desiredRing)),
+                std::max({callbackFloor, obsFrames * 2, static_cast<size_t>(1920), desiredRing}),
                 1920,
                 6144
             );
@@ -316,12 +325,12 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         float target = std::clamp(std::max(mLocalTargetBufferMs, 40.0f), 10.0f, 200.0f);
         size_t lw;
         if (target <= 42.0f) {
-            lw = std::clamp<size_t>(std::max<size_t>(obsFrames * 2, 960), 960, 960);
+            lw = std::clamp<size_t>(std::max({callbackFloor, obsFrames * 2, static_cast<size_t>(960)}), 960, 6144);
         } else {
             size_t scaledRing = static_cast<size_t>(
                 std::llround((static_cast<double>(sr) * std::min<double>(target * 0.65, 110.0)) / 1000.0)
             );
-            lw = std::clamp<size_t>(std::max<size_t>(obsFrames * 3, scaledRing), 960, 5280);
+            lw = std::clamp<size_t>(std::max({callbackFloor, obsFrames * 3, scaledRing}), 960, 5280);
         }
         return {lw, target};
     };
@@ -401,14 +410,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         ? static_cast<size_t>(mSampleRate.load(std::memory_order_relaxed))
         : 48000;
     auto [lowWaterFrames, effectiveTargetMs] = computeBufferingTargets(sampleRate);
-    const size_t urgentDecodeFrames = (btMode && autoMode)
-        ? std::min<size_t>(
-              (lowWaterFrames > 480) ? (lowWaterFrames - 480) : lowWaterFrames,
-              std::max<size_t>(obsFrames + 480, 1440)
-          )
-        : ((lowWaterFrames >= 960)
-              ? std::max<size_t>(obsFrames, 480)
-              : std::min<size_t>(lowWaterFrames / 2, std::max<size_t>(obsFrames, 240)));
+    const size_t urgentDecodeFrames = std::min<size_t>(
+        (lowWaterFrames > 240) ? (lowWaterFrames - 240) : lowWaterFrames,
+        btMode ? std::max<size_t>(obsFrames + 480, 1440) : std::max<size_t>(obsFrames + 240, 480)
+    );
 
     mEffectiveTargetBufferMs.store(effectiveTargetMs, std::memory_order_relaxed);
     mReportedTargetBufferMs.store(effectiveTargetMs, std::memory_order_relaxed);
@@ -417,19 +422,22 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     size_t packetQueueSize = mQueuedPacketCount.load(std::memory_order_relaxed);
     float pktDurMs = std::clamp(mPacketDurationMs.load(std::memory_order_relaxed), 2.5f, 60.0f);
     float totalQueuedMs = (packetQueueSize * pktDurMs) + ringOccupiedMs;
-    const size_t minStartPackets = (effectiveTargetMs <= pktDurMs) ? 1 : 2;
+    const float safetyMs = (static_cast<float>(lowWaterFrames) * 1000.0f) / static_cast<float>(sampleRate);
+    const float operationalTargetMs = std::max(effectiveTargetMs, safetyMs);
+    const size_t minStartPackets = (operationalTargetMs <= pktDurMs) ? 1 : 2;
 
-    const float emergencyHeadroomMs = (!autoMode && effectiveTargetMs <= 20.0f)
-        ? 18.0f
-        : (btMode ? 45.0f : std::clamp(effectiveTargetMs * 0.75f, 35.0f, 60.0f));
-    const float gentleHeadroomMs = (!autoMode && effectiveTargetMs <= 20.0f)
-        ? 10.0f
-        : (btMode ? 35.0f : std::max(25.0f, effectiveTargetMs * 0.35f));
+    const bool ultraLowManual = (!autoMode && operationalTargetMs <= 20.0f);
+    const float emergencyHeadroomMs = ultraLowManual
+        ? 12.0f
+        : (btMode ? 45.0f : std::clamp(operationalTargetMs * 0.75f, 35.0f, 60.0f));
+    const float gentleHeadroomMs = ultraLowManual
+        ? 5.0f
+        : (btMode ? 35.0f : std::max(25.0f, operationalTargetMs * 0.35f));
 
     // Prebuffering: full target on startup, fast resume (<= 60ms) after mid-stream Wi-Fi stall
     if (mIsPrebuffering) {
-        float resumeCapMs = 60.0f;
-        float startThreshold = mHasPlayedAudio ? std::min(effectiveTargetMs, resumeCapMs) : effectiveTargetMs;
+        float requestedStart = mHasPlayedAudio ? std::min(effectiveTargetMs, 60.0f) : effectiveTargetMs;
+        float startThreshold = std::max(requestedStart, safetyMs);
         if (totalQueuedMs < startThreshold || packetQueueSize < minStartPackets) {
             return false;
         }
@@ -446,10 +454,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         // Trim excess older packets before resuming playout so we always start live
         const size_t minKeepOnResume = std::max<size_t>(
             minStartPackets,
-            static_cast<size_t>(std::ceil(effectiveTargetMs / pktDurMs))
+            static_cast<size_t>(std::ceil(operationalTargetMs / pktDurMs))
         );
         while (mPacketMap.size() > minKeepOnResume &&
-               ((mPacketMap.size() * pktDurMs) + ringOccupiedMs) > (effectiveTargetMs + gentleHeadroomMs)) {
+               ((mPacketMap.size() * pktDurMs) + ringOccupiedMs) > (operationalTargetMs + gentleHeadroomMs)) {
             mPacketMap.erase(mPacketMap.begin());
             mIntentionalDriftDrops.fetch_add(1, std::memory_order_relaxed);
         }
@@ -467,7 +475,8 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         }
     }
 
-    const size_t minMapKeep = (effectiveTargetMs <= 15.0f) ? 1 : (btMode ? 4 : 2);
+    const size_t minMapKeep = ultraLowManual ? 1 : (btMode ? 4 : 2);
+    const int64_t gentleSustainMs = ultraLowManual ? 350 : 800;
     bool gentleTimeCompress = false;
     // Two-tier drift control outside decode loop:
     // Tier 1 immediately caps true sink stalls; Tier 2 smoothly micro-resamples sustained drift without dropping packets.
@@ -476,8 +485,8 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         float currentQueuedMs = (mPacketMap.size() * pktDurMs)
             + mPcmRingBuffer.getOccupiedMs(static_cast<int>(sampleRate));
 
-        if (currentQueuedMs > (effectiveTargetMs + emergencyHeadroomMs)) {
-            while (currentQueuedMs > (effectiveTargetMs + emergencyHeadroomMs) && mPacketMap.size() > minMapKeep) {
+        if (currentQueuedMs > (operationalTargetMs + emergencyHeadroomMs)) {
+            while (currentQueuedMs > (operationalTargetMs + emergencyHeadroomMs) && mPacketMap.size() > minMapKeep) {
                 auto oldest = mPacketMap.begin();
                 mExpectedSeq = oldest->first + 1;
                 mWorkerExpectedSeq.store(static_cast<uint32_t>(mExpectedSeq), std::memory_order_relaxed);
@@ -491,10 +500,10 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                     + mPcmRingBuffer.getOccupiedMs(static_cast<int>(sampleRate));
             }
             mExcessBufferSinceMs = 0;
-        } else if (currentQueuedMs > (effectiveTargetMs + gentleHeadroomMs)) {
+        } else if (currentQueuedMs > (operationalTargetMs + gentleHeadroomMs)) {
             if (mExcessBufferSinceMs == 0) {
                 mExcessBufferSinceMs = nowMs;
-            } else if ((nowMs - mExcessBufferSinceMs) >= 1000) {
+            } else if ((nowMs - mExcessBufferSinceMs) >= gentleSustainMs) {
                 gentleTimeCompress = true;
             }
         } else {
@@ -629,7 +638,8 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             mCrossfadeNextFrame = false;
 
             if (gentleTimeCompress && total_frames >= 120) {
-                const int outFrames = total_frames - 1;
+                const int dropSamples = (ultraLowManual && total_frames >= 240) ? 2 : 1;
+                const int outFrames = total_frames - dropSamples;
                 for (int f = 0; f < outFrames; ++f) {
                     const double srcPos = (static_cast<double>(f) * static_cast<double>(total_frames)) / static_cast<double>(outFrames);
                     const int idx0 = std::min(total_frames - 1, static_cast<int>(srcPos));
@@ -670,29 +680,31 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 }
             }
             int64_t waitNowMs = getNowMs();
-            if (!mHasMissingSeqTracked || mMissingSeqTracked != mExpectedSeq) {
+            if (!mHasMissingSeqTracked) {
                 mHasMissingSeqTracked = true;
                 mMissingSeqTracked = mExpectedSeq;
                 mMissingSeqStartMs = waitNowMs;
             }
             const int64_t waitMs = waitNowMs - mMissingSeqStartMs;
-            const int64_t maxReorderWaitMs = btMode ? 40 : 25;
+            const int64_t maxReorderWaitMs = (!autoMode && operationalTargetMs <= 15.0f)
+                ? 0
+                : (btMode
+                      ? 30
+                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.40f)), 8, 20));
             const uint64_t maxAheadSpan = std::clamp<uint64_t>(
-                static_cast<uint64_t>(std::llround((effectiveTargetMs * 0.45f) / pktDurMs)),
-                4,
-                12
+                static_cast<uint64_t>(std::llround((operationalTargetMs * 0.35f) / pktDurMs)),
+                2,
+                8
             );
-            if (ringNowFrames > urgentDecodeFrames &&
+            if (maxReorderWaitMs > 0 &&
+                ringNowFrames > urgentDecodeFrames &&
                 aheadSpan <= maxAheadSpan &&
                 mapCountNow < 24 &&
                 waitMs < maxReorderWaitMs) {
                 break;
             }
 
-            // Gap detected: frame mExpectedSeq is missing
-            mHasMissingSeqTracked = false;
-            mMissingSeqTracked = 0;
-            mMissingSeqStartMs = 0;
+            // Gap detected: frame mExpectedSeq is missing (keep missing timer active until real packet arrives)
             mLostCount.fetch_add(1, std::memory_order_relaxed);
 
             auto underrunNow = std::chrono::steady_clock::now();
@@ -758,7 +770,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         }
     }
     if (!mIsPrebuffering && !mPlayingAudio.load(std::memory_order_relaxed) &&
-        mPcmRingBuffer.getOccupiedFrames() >= std::min<size_t>(lowWaterFrames, 480)) {
+        mPcmRingBuffer.getOccupiedFrames() >= lowWaterFrames) {
         mPlayingAudio.store(true, std::memory_order_release);
     }
     return decodedAny;
@@ -791,7 +803,7 @@ void JitterBuffer::adaptTargetBuffer() {
     if (noUnderrunSec >= 10 && decayIntervalSec >= 10) {
         float cfgFloor = mConfiguredTargetBufferMs.load(std::memory_order_relaxed);
         float floorTarget = mBluetoothMode.load(std::memory_order_acquire)
-            ? std::max(60.0f, cfgFloor)
+            ? std::max(80.0f, cfgFloor)
             : std::max(40.0f, cfgFloor);
         mLocalTargetBufferMs = std::max(floorTarget, mLocalTargetBufferMs - 2.5f);
         mLastDecayAdaptTime = now;
@@ -805,7 +817,7 @@ void JitterBuffer::setTargetBufferMs(float target_ms) {
         mEffectiveTargetBufferMs.store(safe, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(safe, std::memory_order_relaxed);
     } else {
-        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(60.0f, safe) : std::max(40.0f, safe);
+        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(80.0f, safe) : std::max(40.0f, safe);
         mEffectiveTargetBufferMs.store(preview, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(preview, std::memory_order_relaxed);
     }
@@ -822,7 +834,7 @@ void JitterBuffer::setAutoMode(bool enabled) {
         mEffectiveTargetBufferMs.store(safe, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(safe, std::memory_order_relaxed);
     } else {
-        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(60.0f, safe) : std::max(40.0f, safe);
+        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(80.0f, safe) : std::max(40.0f, safe);
         mEffectiveTargetBufferMs.store(preview, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(preview, std::memory_order_relaxed);
     }
@@ -833,7 +845,11 @@ bool JitterBuffer::isAutoMode() const {
 }
 
 void JitterBuffer::setBluetoothMode(bool enabled) {
-    mBluetoothMode.store(enabled, std::memory_order_release);
+    const bool old = mBluetoothMode.exchange(enabled, std::memory_order_acq_rel);
+    if (old != enabled) {
+        mStreamResetPending.store(true, std::memory_order_release);
+        mCondition.notify_one();
+    }
 }
 
 bool JitterBuffer::isBluetoothMode() const {
