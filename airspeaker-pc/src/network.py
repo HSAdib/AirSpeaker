@@ -823,6 +823,7 @@ class ControlListener:
         self._target_ip: str = ""
         self._local_ips: set = set()
         self._last_local_ips_refresh: float = 0.0
+        self._last_announce_reply: Dict[str, float] = {}
 
     def set_serving(self, serving: bool, listen_port: Optional[int] = None) -> None:
         self._serving = bool(serving)
@@ -1044,12 +1045,15 @@ class ControlListener:
                     msg = json.loads(data.decode("utf-8"))
                     msg["_sender_ip"] = sender_ip
                     msg_type = msg.get("type", "")
-                    if msg_type in ("BEACON", "STATS", "CONFIG_SYNC"):
-                        try:
-                            reply = self._build_announce_payload()
-                            sock.sendto(reply, (sender_ip, self._bind_port))
-                        except Exception:
-                            pass
+                    if msg_type in ("BEACON", "CONFIG_SYNC"):
+                        now_rep = time.monotonic()
+                        if (now_rep - self._last_announce_reply.get(sender_ip, 0.0)) >= 0.5:
+                            self._last_announce_reply[sender_ip] = now_rep
+                            try:
+                                reply = self._build_announce_payload()
+                                sock.sendto(reply, (sender_ip, self._bind_port))
+                            except Exception:
+                                pass
                     if msg_type == "BEACON" and self._on_beacon:
                         self._on_beacon(msg)
                     elif msg_type == "STATS" and self._on_stats:

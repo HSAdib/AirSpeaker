@@ -691,7 +691,7 @@ class ControlChannel(
                 allIps = mergedIps
             )
             discoveredServers[cleanIp] = s
-            if (selectedServerIp == cleanIp) {
+            if (selectedServerIp == cleanIp && mergedIps != existing?.allIps) {
                 AudioNative.safeSetAllowedSenderIp(mergedIps.joinToString(","), requireMatch = true)
             }
             reconcileServers()

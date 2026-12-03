@@ -107,8 +107,9 @@ private:
     std::mutex mSenderIpMutex;
     std::string mLastSenderIp;
     static constexpr size_t MAX_ALLOWED_SENDER_IPS = 8;
-    std::atomic<uint32_t> mAllowedSenderIpv4List[MAX_ALLOWED_SENDER_IPS]{};
-    std::atomic<size_t> mAllowedSenderCount{0};
+    std::atomic<uint32_t> mAllowedSenderIpv4Lists[2][MAX_ALLOWED_SENDER_IPS]{};
+    std::atomic<size_t> mAllowedSenderCounts[2]{};
+    std::atomic<int> mActiveAllowedSlot{0};
     std::atomic<bool> mRequireAllowedSender{false};
     std::atomic<int64_t> mLastIpDropLogMs{0};
     mutable std::mutex mAllowedSenderMutex;

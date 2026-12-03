@@ -121,7 +121,7 @@ void JitterBuffer::reset() {
     bool isAuto = mAutoMode.load(std::memory_order_relaxed);
     bool isBt = mBluetoothMode.load(std::memory_order_acquire);
     float baseline = isAuto
-        ? (isBt ? std::max(cfg, 60.0f) : std::max(cfg, 40.0f))
+        ? (isBt ? std::max(cfg, 140.0f) : std::max(cfg, 40.0f))
         : cfg;
     mLocalTargetBufferMs = baseline;
     mLastAppliedConfiguredTargetMs = cfg;
@@ -271,7 +271,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     float configured = std::clamp(mConfiguredTargetBufferMs.load(std::memory_order_relaxed), 10.0f, 200.0f);
     if (!autoMode || configured != mLastAppliedConfiguredTargetMs) {
         mLocalTargetBufferMs = autoMode
-            ? (btMode ? std::max(configured, 60.0f) : std::max(configured, 40.0f))
+            ? (btMode ? std::max(configured, 140.0f) : std::max(configured, 40.0f))
             : configured;
         mLastAppliedConfiguredTargetMs = configured;
     }
@@ -293,6 +293,25 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         );
         const size_t callbackFloor = obsFrames + packetFrames;
 
+        if (btMode) {
+            // Bluetooth A2DP HALs pull in large bursts (observed up to 5,643 frames = 117.5 ms).
+            // Always maintain >= 140 ms (6,720 frames) in the PCM ring on Bluetooth (even when the
+            // user leaves Manual 10 ms selected for wired gaming) so a single BT HAL burst never underruns.
+            float target = autoMode
+                ? std::clamp(std::max(mLocalTargetBufferMs, 140.0f), 10.0f, 200.0f)
+                : std::clamp(mLocalTargetBufferMs, 10.0f, 200.0f);
+            const size_t btMinFrames = std::max<size_t>(6720, obsFrames + 960);
+            size_t desiredRing = static_cast<size_t>(
+                std::llround((static_cast<double>(sr) * std::min<double>(std::max(target, 140.0f) * 0.85, 170.0)) / 1000.0)
+            );
+            size_t lw = std::clamp<size_t>(
+                std::max({callbackFloor, btMinFrames, desiredRing}),
+                btMinFrames,
+                9600
+            );
+            return {lw, target};
+        }
+
         if (!autoMode) {
             float target = std::clamp(mLocalTargetBufferMs, 10.0f, 200.0f);
             size_t targetFrames = static_cast<size_t>(
@@ -301,9 +320,9 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             size_t desiredRing = (target < 25.0f)
                 ? static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.70) / 1000.0))
                 : static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.80) / 1000.0));
-            const size_t routeFloor = btMode
-                ? std::max(callbackFloor, obsFrames * 2)
-                : ((target >= 25.0f) ? std::max<size_t>(960, std::max(callbackFloor, obsFrames * 2)) : callbackFloor);
+            const size_t routeFloor = (target >= 25.0f)
+                ? std::max<size_t>(960, std::max(callbackFloor, obsFrames * 2))
+                : callbackFloor;
             size_t lw = std::clamp<size_t>(
                 std::max(routeFloor, (target <= 15.0f) ? targetFrames : desiredRing),
                 240,
@@ -311,18 +330,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             );
             return {lw, target};
         }
-        if (btMode) {
-            float target = std::clamp(std::max(mLocalTargetBufferMs, 60.0f), 10.0f, 200.0f);
-            size_t desiredRing = static_cast<size_t>(
-                std::llround((static_cast<double>(sr) * std::min<double>(target * 0.65, 128.0)) / 1000.0)
-            );
-            size_t lw = std::clamp<size_t>(
-                std::max({callbackFloor, obsFrames * 2, static_cast<size_t>(1920), desiredRing}),
-                1920,
-                6144
-            );
-            return {lw, target};
-        }
+
         float target = std::clamp(std::max(mLocalTargetBufferMs, 40.0f), 10.0f, 200.0f);
         size_t lw;
         if (target <= 42.0f) {
@@ -500,13 +508,13 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     const float operationalTargetMs = std::max(effectiveTargetMs, safetyMs);
     const size_t minStartPackets = (operationalTargetMs <= pktDurMs) ? 1 : 2;
 
-    const bool ultraLowManual = (!autoMode && operationalTargetMs <= 20.0f);
-    const float emergencyHeadroomMs = ultraLowManual
-        ? 12.0f
-        : (btMode ? 45.0f : std::clamp(operationalTargetMs * 0.75f, 35.0f, 60.0f));
-    const float gentleHeadroomMs = ultraLowManual
-        ? 5.0f
-        : (btMode ? 35.0f : std::max(25.0f, operationalTargetMs * 0.35f));
+    const bool ultraLowManual = (!autoMode && !btMode && operationalTargetMs <= 20.0f);
+    const float emergencyHeadroomMs = btMode
+        ? 140.0f
+        : (ultraLowManual ? 28.0f : std::clamp(operationalTargetMs * 0.75f, 35.0f, 60.0f));
+    const float gentleHeadroomMs = btMode
+        ? 60.0f
+        : (ultraLowManual ? 10.0f : std::max(25.0f, operationalTargetMs * 0.35f));
 
     // Prebuffering: full target on startup, fast resume (<= 60ms) after mid-stream Wi-Fi stall
     if (mIsPrebuffering) {
@@ -883,7 +891,7 @@ void JitterBuffer::adaptTargetBuffer() {
     if (noUnderrunSec >= 10 && decayIntervalSec >= 10) {
         float cfgFloor = mConfiguredTargetBufferMs.load(std::memory_order_relaxed);
         float floorTarget = mBluetoothMode.load(std::memory_order_acquire)
-            ? std::max(60.0f, cfgFloor)
+            ? std::max(140.0f, cfgFloor)
             : std::max(40.0f, cfgFloor);
         mLocalTargetBufferMs = std::max(floorTarget, mLocalTargetBufferMs - 2.5f);
         mLastDecayAdaptTime = now;
@@ -897,7 +905,7 @@ void JitterBuffer::setTargetBufferMs(float target_ms) {
         mEffectiveTargetBufferMs.store(safe, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(safe, std::memory_order_relaxed);
     } else {
-        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(60.0f, safe) : std::max(40.0f, safe);
+        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(140.0f, safe) : std::max(40.0f, safe);
         mEffectiveTargetBufferMs.store(preview, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(preview, std::memory_order_relaxed);
     }
@@ -914,7 +922,7 @@ void JitterBuffer::setAutoMode(bool enabled) {
         mEffectiveTargetBufferMs.store(safe, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(safe, std::memory_order_relaxed);
     } else {
-        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(60.0f, safe) : std::max(40.0f, safe);
+        float preview = mBluetoothMode.load(std::memory_order_acquire) ? std::max(140.0f, safe) : std::max(40.0f, safe);
         mEffectiveTargetBufferMs.store(preview, std::memory_order_relaxed);
         mReportedTargetBufferMs.store(preview, std::memory_order_relaxed);
     }
@@ -939,7 +947,7 @@ bool JitterBuffer::isBluetoothMode() const {
 void JitterBuffer::onRouteChanged(bool isBluetooth, int32_t burstFrames) {
     const bool prev = mBluetoothMode.exchange(isBluetooth, std::memory_order_acq_rel);
     size_t initBurst = (burstFrames > 0) ? static_cast<size_t>(burstFrames) : 240;
-    const size_t maxBurst = isBluetooth ? 1920 : 960;
+    const size_t maxBurst = isBluetooth ? 8192 : 960;
     mObservedCallbackFrames.store(std::clamp<size_t>(initBurst, 192, maxBurst), std::memory_order_relaxed);
     if (prev != isBluetooth || burstFrames > 0) {
         mRouteResyncPending.store(true, std::memory_order_release);
@@ -950,7 +958,7 @@ void JitterBuffer::onRouteChanged(bool isBluetooth, int32_t burstFrames) {
 void JitterBuffer::observeCallbackFrames(int32_t numFrames) {
     if (numFrames <= 0) return;
     const bool bt = mBluetoothMode.load(std::memory_order_acquire);
-    const size_t maxBurst = bt ? 1920 : 960;
+    const size_t maxBurst = bt ? 8192 : 960;
     size_t clamped = std::clamp<size_t>(static_cast<size_t>(numFrames), 96, maxBurst);
     size_t cur = mObservedCallbackFrames.load(std::memory_order_relaxed);
     while (true) {

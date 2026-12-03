@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.8] - 2026-12-04
+
+### Fixed
+- **Lock-Free Double-Buffered IP Filter & Announce Throttling (`native_audio.h`, `native_audio.cpp`, `ControlChannel.kt`, `network.py`)**:
+  - Replaced single-buffer `mAllowedSenderIpv4List`/`mAllowedSenderCount` with 2-slot double-buffered atomics and added a no-op short-circuit in `NativeAudioEngine::setAllowedSenderIp()` so `socketReceiverLoop()` never drops packets on transient `count == 0` swaps.
+  - Guarded `ControlChannel.registerDiscoveredServer()` against redundant `safeSetAllowedSenderIp()` writes, and stopped `ControlListener._run()` from flooding `PC_ANNOUNCE` on `STATS` (throttling `BEACON`/`CONFIG_SYNC` replies to `0.5 s` per IP).
+- **Wired 10 ms Oboe & `AudioTrack` Low-Latency Tuning (`native_audio.cpp`, `AudioStreamService.kt`)**:
+  - Updated `openOboeStream()` wired targets (`burst * 2` / `720`) and external `onRouteChanged()` burst sizes (`240` wired / `480` BT), started wired `AudioTrack` at a `10 ms` FIFO with `0`-block silence priming and underrun-triggered growth, and primed full Bluetooth kernel FIFO across startup, rebuilds, and dead-track recovery.
+- **Bluetooth 140 ms HAL Burst Floor & Wired 10 ms Burst Headroom (`jitter_buffer.cpp`)**:
+  - Raised Bluetooth `JitterBuffer` minimum/auto floor to `140 ms` (`6,720` frames) even when wired `Manual 10 ms` is selected, widened `emergencyHeadroomMs` (`140 ms` BT / `28 ms` wired `<= 20 ms`), and raised `maxBurst` clamp on Bluetooth to `8,192` frames.
+
 ## [1.5.7] - 2026-12-03
 
 ### Fixed

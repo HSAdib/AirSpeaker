@@ -90,7 +90,7 @@ bool NativeAudioEngine::start(int audio_port, bool useExternalOutput) {
     } else {
         mStreamSampleRate.store(48000, std::memory_order_relaxed);
         const bool isBt = mBluetoothRouteActive.load(std::memory_order_acquire);
-        mJitterBuffer.onRouteChanged(isBt, 480);
+        mJitterBuffer.onRouteChanged(isBt, isBt ? 480 : 240);
         LOGI("Starting NativeAudioEngine in external AudioTrack output mode (bt=%d)",
              static_cast<int>(isBt));
     }
@@ -212,10 +212,10 @@ bool NativeAudioEngine::openOboeStream() {
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
         int32_t targetStreamFrames = btActive
-            ? std::max(burst * 3, 1920)
+            ? std::max(burst * 2, 1920)
             : (perf == oboe::PerformanceMode::LowLatency
-                   ? std::max(burst * 4, 960)
-                   : std::max(burst * 4, 1200));
+                   ? std::max(burst * 2, 240)
+                   : std::max(burst * 3, 720));
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }
@@ -527,7 +527,7 @@ void NativeAudioEngine::setUseExternalOutput(bool useExternal) {
         mEqResetPending.store(true, std::memory_order_release);
         mStreamSampleRate.store(48000, std::memory_order_relaxed);
         const bool isBt = mBluetoothRouteActive.load(std::memory_order_acquire);
-        mJitterBuffer.onRouteChanged(isBt, 480);
+        mJitterBuffer.onRouteChanged(isBt, isBt ? 480 : 240);
         LOGI("Switched live output backend -> External Android AudioTrack");
     } else {
         mEqResetPending.store(true, std::memory_order_release);
@@ -566,12 +566,13 @@ void NativeAudioEngine::socketReceiverLoop() {
             continue;
         }
 
-        const size_t allowedCount = mAllowedSenderCount.load(std::memory_order_acquire);
+        const int activeSlot = mActiveAllowedSlot.load(std::memory_order_acquire) & 1;
+        const size_t allowedCount = mAllowedSenderCounts[activeSlot].load(std::memory_order_acquire);
         if (allowedCount > 0) {
             bool matched = false;
             const uint32_t srcIp = client_addr.sin_addr.s_addr;
             for (size_t i = 0; i < allowedCount && i < MAX_ALLOWED_SENDER_IPS; ++i) {
-                if (mAllowedSenderIpv4List[i].load(std::memory_order_relaxed) == srcIp) {
+                if (mAllowedSenderIpv4Lists[activeSlot][i].load(std::memory_order_relaxed) == srcIp) {
                     matched = true;
                     break;
                 }
@@ -686,7 +687,7 @@ void NativeAudioEngine::setBluetoothRouteActive(bool isBluetooth, bool forceReop
     mJitterBuffer.setBluetoothMode(isBluetooth);
     if (mUseExternalOutput.load(std::memory_order_acquire)) {
         if (prev != isBluetooth || forceReopen) {
-            mJitterBuffer.onRouteChanged(isBluetooth, 480);
+            mJitterBuffer.onRouteChanged(isBluetooth, isBluetooth ? 480 : 240);
         }
         return;
     }
@@ -869,53 +870,59 @@ std::string NativeAudioEngine::getSenderIp() {
 }
 
 void NativeAudioEngine::setAllowedSenderIp(const std::string& ip, bool requireMatch) {
-    std::lock_guard<std::mutex> lock(mAllowedSenderMutex);
-    mRequireAllowedSender.store(requireMatch, std::memory_order_release);
-    mAllowedSenderCount.store(0, std::memory_order_release);
-    mAllowedSenderIp.clear();
-
-    if (ip.empty()) {
-        return;
-    }
-
+    uint32_t parsed[MAX_ALLOWED_SENDER_IPS]{};
     size_t count = 0;
     std::string normalized;
-    size_t start = 0;
-    while (start <= ip.size() && count < MAX_ALLOWED_SENDER_IPS) {
-        size_t comma = ip.find(',', start);
-        std::string token = (comma == std::string::npos)
-            ? ip.substr(start)
-            : ip.substr(start, comma - start);
-        // Trim ASCII whitespace
-        size_t first = token.find_first_not_of(" \t\r\n");
-        size_t last = token.find_last_not_of(" \t\r\n");
-        if (first != std::string::npos) {
-            token = token.substr(first, last - first + 1);
-            if (!token.empty() && token != "0.0.0.0" && token != "255.255.255.255") {
-                struct in_addr addr{};
-                if (inet_pton(AF_INET, token.c_str(), &addr) == 1) {
-                    bool dup = false;
-                    for (size_t i = 0; i < count; ++i) {
-                        if (mAllowedSenderIpv4List[i].load(std::memory_order_relaxed) == addr.s_addr) {
-                            dup = true;
-                            break;
+
+    if (!ip.empty()) {
+        size_t start = 0;
+        while (start <= ip.size() && count < MAX_ALLOWED_SENDER_IPS) {
+            size_t comma = ip.find(',', start);
+            std::string token = (comma == std::string::npos)
+                ? ip.substr(start)
+                : ip.substr(start, comma - start);
+            size_t first = token.find_first_not_of(" \t\r\n");
+            size_t last = token.find_last_not_of(" \t\r\n");
+            if (first != std::string::npos) {
+                token = token.substr(first, last - first + 1);
+                if (!token.empty() && token != "0.0.0.0" && token != "255.255.255.255") {
+                    struct in_addr addr{};
+                    if (inet_pton(AF_INET, token.c_str(), &addr) == 1) {
+                        bool dup = false;
+                        for (size_t i = 0; i < count; ++i) {
+                            if (parsed[i] == addr.s_addr) {
+                                dup = true;
+                                break;
+                            }
                         }
-                    }
-                    if (!dup) {
-                        mAllowedSenderIpv4List[count].store(addr.s_addr, std::memory_order_relaxed);
-                        ++count;
-                        if (!normalized.empty()) normalized += ",";
-                        normalized += token;
+                        if (!dup) {
+                            parsed[count++] = addr.s_addr;
+                            if (!normalized.empty()) normalized += ",";
+                            normalized += token;
+                        }
                     }
                 }
             }
+            if (comma == std::string::npos) break;
+            start = comma + 1;
         }
-        if (comma == std::string::npos) break;
-        start = comma + 1;
     }
 
+    std::lock_guard<std::mutex> lock(mAllowedSenderMutex);
+    if (normalized == mAllowedSenderIp &&
+        requireMatch == mRequireAllowedSender.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    const int nextSlot = 1 - (mActiveAllowedSlot.load(std::memory_order_relaxed) & 1);
+    for (size_t i = 0; i < count; ++i) {
+        mAllowedSenderIpv4Lists[nextSlot][i].store(parsed[i], std::memory_order_relaxed);
+    }
+    mAllowedSenderCounts[nextSlot].store(count, std::memory_order_release);
+    mRequireAllowedSender.store(requireMatch, std::memory_order_release);
+    mActiveAllowedSlot.store(nextSlot, std::memory_order_release);
     mAllowedSenderIp = normalized;
-    mAllowedSenderCount.store(count, std::memory_order_release);
+
     if (count > 0) {
         LOGI("Source-IP audio filter locked to [%s] (%zu IP(s), requireMatch=%d)",
              mAllowedSenderIp.c_str(), count, static_cast<int>(requireMatch));

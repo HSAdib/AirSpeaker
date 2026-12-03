@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -222,7 +223,7 @@ class AudioStreamService : Service() {
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
-        val framesPerBlock = 480 // 10ms writes into an 80ms BT / 40ms wired AudioTrack kernel FIFO
+        val framesPerBlock = if (btActive) 480 else 240 // 5ms blocks wired, 10ms blocks BT
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
         val targetBufSize = (sampleRate * 4 * (if (btActive) 80 else 40)) / 1000
@@ -254,6 +255,9 @@ class AudioStreamService : Service() {
             try { track.release() } catch (_: Exception) {}
             return null
         }
+        if (!btActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try { track.bufferSizeInFrames = framesPerBlock * 2 } catch (_: Exception) {}
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             track.addOnRoutingChangedListener({ router ->
                 val newId = router?.routedDevice?.id ?: -1
@@ -278,15 +282,18 @@ class AudioStreamService : Service() {
                 val sampleRate = 48000
                 val channelConfig = AudioFormat.CHANNEL_OUT_STEREO
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-                val framesPerBlock = 480
+                var currentBt = btActive
+                var framesPerBlock = if (currentBt) 480 else 240
 
-                val primePlayingTrackFifo: (AudioTrack, Boolean) -> Unit = { targetTrack, isBt ->
-                    val primeShorts = ShortArray(framesPerBlock * 2)
-                    val primeBlocks = if (isBt) 4 else 2 // 40ms BT cushion inside 80ms FIFO; 20ms wired inside 40ms FIFO
-                    for (p in 0 until primeBlocks) {
-                        if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
-                        val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
-                        if (w <= 0) break
+                val primePlayingTrackFifo: (AudioTrack, Boolean, Int) -> Unit = { targetTrack, isBt, blockFrames ->
+                    if (isBt) {
+                        val primeShorts = ShortArray(blockFrames * 2)
+                        val primeBlocks = ((targetTrack.bufferSizeInFrames + blockFrames - 1) / blockFrames).coerceIn(4, 32)
+                        for (p in 0 until primeBlocks) {
+                            if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
+                            val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
+                            if (w <= 0) break
+                        }
                     }
                 }
 
@@ -306,18 +313,23 @@ class AudioStreamService : Service() {
                     track.play()
                     // Prime AudioTrack's FIFO immediately after play() using blocking writes so
                     // hardware clocks cleanly without underrunning JitterBuffer on startup.
-                    primePlayingTrackFifo(track, btActive)
+                    primePlayingTrackFifo(track, currentBt, framesPerBlock)
                     activeBackendLabel = if (btActive) "BT • AudioTrack" else "AudioTrack"
                     Log.i(TAG, "AudioTrack started (primed): sessionId=${track.audioSessionId} label=$activeBackendLabel framesPerBlock=$framesPerBlock bufFrames=${track.bufferSizeInFrames}")
                     serviceHandler.post { updateAudioEffects() }
 
-                    val shortBuf = ShortArray(framesPerBlock * 2)
+                    var shortBuf = ShortArray(framesPerBlock * 2)
                     var consecutiveErrors = 0
+                    var lastUnderruns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) track.underrunCount else 0
+                    var lastTuneMs = SystemClock.elapsedRealtime()
 
                     while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         if (audioTrackRebuildRequested.compareAndSet(true, false)) {
                             val latestBt = isBluetoothOutputConnected()
                             isBluetoothRouteActive = latestBt
+                            currentBt = latestBt
+                            framesPerBlock = if (currentBt) 480 else 240
+                            shortBuf = ShortArray(framesPerBlock * 2)
                             try { track?.pause() } catch (_: Exception) {}
                             try { track?.flush() } catch (_: Exception) {}
                             try { track?.stop() } catch (_: Exception) {}
@@ -330,8 +342,9 @@ class AudioStreamService : Service() {
                             }
                             if (track != null) {
                                 track.play()
-                                primePlayingTrackFifo(track, latestBt)
+                                primePlayingTrackFifo(track, currentBt, framesPerBlock)
                                 consecutiveErrors = 0
+                                lastUnderruns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) track.underrunCount else 0
                                 activeBackendLabel = if (latestBt) "BT • AudioTrack" else "AudioTrack"
                                 serviceHandler.post { updateAudioEffects() }
                             } else {
@@ -349,6 +362,22 @@ class AudioStreamService : Service() {
                                 Thread.sleep(10)
                             }
                             continue
+                        }
+                        if (!currentBt && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if (nowMs - lastTuneMs >= 250L) {
+                                lastTuneMs = nowMs
+                                val tr = track
+                                if (tr != null) {
+                                    val u = tr.underrunCount
+                                    if (u > lastUnderruns) {
+                                        lastUnderruns = u
+                                        val cur = tr.bufferSizeInFrames
+                                        val next = minOf(cur + framesPerBlock, tr.bufferCapacityInFrames)
+                                        if (next > cur) tr.bufferSizeInFrames = next
+                                    }
+                                }
+                            }
                         }
                         var framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered <= 0) {
@@ -374,6 +403,9 @@ class AudioStreamService : Service() {
                                         Thread.sleep(40)
                                         val latestBt = isBluetoothOutputConnected()
                                         isBluetoothRouteActive = latestBt
+                                        currentBt = latestBt
+                                        framesPerBlock = if (currentBt) 480 else 240
+                                        shortBuf = ShortArray(framesPerBlock * 2)
                                         track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, latestBt)
                                         synchronized(audioTrackLock) {
                                             if (audioTrackGeneration.get() == myGen) {
@@ -382,8 +414,9 @@ class AudioStreamService : Service() {
                                         }
                                         if (track != null) {
                                             track.play()
-                                            primePlayingTrackFifo(track, latestBt)
+                                            primePlayingTrackFifo(track, currentBt, framesPerBlock)
                                             consecutiveErrors = 0
+                                            lastUnderruns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) track.underrunCount else 0
                                             serviceHandler.post { updateAudioEffects() }
                                         } else {
                                             Thread.sleep(50)
