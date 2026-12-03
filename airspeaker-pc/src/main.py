@@ -25,7 +25,7 @@ if "--version" in sys.argv or "-V" in sys.argv:
         sha_str = f" ({BUILD_SHA})" if BUILD_SHA and BUILD_SHA != "dev" else ""
         print(f"AirSpeaker v{APP_VERSION}{sha_str}")
     except Exception:
-        print("AirSpeaker v1.5.3")
+        print("AirSpeaker v1.5.4")
     sys.exit(0)
 
 if "--check-audio" in sys.argv:
@@ -73,6 +73,56 @@ def _elevate_priority() -> None:
         logger.warning("Could not set process priority: %s", exc)
 
 
+class _PROCESS_POWER_THROTTLING_STATE(ctypes.Structure):
+    _fields_ = [
+        ("Version", ctypes.c_uint32),
+        ("ControlMask", ctypes.c_uint32),
+        ("StateMask", ctypes.c_uint32),
+    ]
+
+
+def _disable_windows_power_throttling() -> None:
+    """Disable Windows 11 EcoQoS and background timer resolution throttling."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.argtypes = []
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.SetProcessInformation.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+        ]
+        kernel32.SetProcessInformation.restype = ctypes.c_int
+        kernel32.SetThreadExecutionState.argtypes = [ctypes.c_uint32]
+        kernel32.SetThreadExecutionState.restype = ctypes.c_uint32
+
+        h_proc = kernel32.GetCurrentProcess()
+        state = _PROCESS_POWER_THROTTLING_STATE(Version=1, ControlMask=0x5, StateMask=0)
+        ok = kernel32.SetProcessInformation(h_proc, 4, ctypes.byref(state), ctypes.sizeof(state))
+        if not ok:
+            state = _PROCESS_POWER_THROTTLING_STATE(Version=1, ControlMask=0x1, StateMask=0)
+            ok = kernel32.SetProcessInformation(h_proc, 4, ctypes.byref(state), ctypes.sizeof(state))
+        kernel32.SetThreadExecutionState(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        logger.info("Windows power throttling disabled (SetProcessInformation=%s)", bool(ok))
+    except Exception as exc:
+        logger.warning("Could not disable Windows power throttling: %s", exc)
+
+
+def _clear_windows_execution_state() -> None:
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetThreadExecutionState.argtypes = [ctypes.c_uint32]
+        kernel32.SetThreadExecutionState.restype = ctypes.c_uint32
+        kernel32.SetThreadExecutionState(0x80000000)  # ES_CONTINUOUS
+    except Exception:
+        pass
+
+
 def _set_timer_resolution(period_ms: int = 1) -> None:
     """Call timeBeginPeriod(1) for precise sleep intervals on Windows."""
     if not sys.platform.startswith("win"):
@@ -111,6 +161,7 @@ def main() -> None:
 
     _set_timer_resolution(1)
     _elevate_priority()
+    _disable_windows_power_throttling()
 
     app_cfg = cfg_module.load()
 
@@ -133,6 +184,7 @@ def main() -> None:
     except Exception as exc:
         logger.critical("Fatal UI error: %s", exc, exc_info=True)
     finally:
+        _clear_windows_execution_state()
         _clear_timer_resolution(1)
         logger.info("Air Speaker PC exiting")
 

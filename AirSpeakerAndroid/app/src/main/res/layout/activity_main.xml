@@ -1964,7 +1964,7 @@
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AirSpeaker v1.5.3"
+                    android:text="AirSpeaker v1.5.4"
                     android:textColor="@color/m3_on_surface"
                     android:textSize="14sp"
                     android:textStyle="bold"

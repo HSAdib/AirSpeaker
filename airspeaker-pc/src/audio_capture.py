@@ -672,7 +672,7 @@ class AudioCapture:
 
             chunk = max(64, (self._in_rate * self._frame_ms) // 1000)
             self._stream = None
-            for fpb in (chunk, 0):
+            for fpb in (0, chunk):
                 for fmt in (pyaudio.paFloat32, pyaudio.paInt16):
                     open_kwargs = dict(
                         format=fmt,

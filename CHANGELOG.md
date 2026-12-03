@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.4] - 2026-12-03
+
+### Fixed
+- **Windows 11 Background Timer Throttling & PC Pacing (`airspeaker-pc/src/main.py`, `network.py`, `audio_capture.py`)**:
+  - Disabled Windows 11 EcoQoS & `IGNORE_TIMER_RESOLUTION` throttling via `SetProcessInformation(ProcessPowerThrottling)` and `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` so background/minimized capture stays glitch-free.
+  - Added high-resolution waitable timer `_HighResSleeper` (`CreateWaitableTimerExW` with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) in `UDPSender._run()` and fixed `next_tick` slewing math (`q_depth >= 8` / `>= 4`) so queue backlogs drain continuously with zero drops.
+  - Preferred `paFramesPerBufferUnspecified` (`(0, chunk)`) for clean native 10 ms WASAPI loopback capture.
+- **Android `AudioTrack` Startup FIFO Vacuum Fix (`AudioStreamService.kt`, `native_audio.cpp`)**:
+  - Primed `AudioTrack`'s internal kernel FIFO with non-blocking silence (`WRITE_NON_BLOCKING`) before `track.play()` (on both startup and dead-track recovery) using 10 ms (`480`-frame) writes so `AudioTrack` runs 1.0x hardware-clocked without draining `JitterBuffer` dry at startup.
+- **Android `JitterBuffer` Prebuffer Gate, Continuous Micro-Resampling & Continuity (`jitter_buffer.h`, `jitter_buffer.cpp`, `MainActivity.kt`)**:
+  - Added atomic `mPlayingAudio` gate in `readAudio()` so idle/prebuffering callbacks output silence without inflating `underrunFrames()`, opening only after `PcmRingBuffer` fills cleanly (with 96-frame startup fade-in).
+  - Replaced packet-deleting Tier 2 drift trim with inaudible continuous `0.4%` linear micro-resampling (`total_frames -> total_frames - 1`), widened recovery crossfades to `128` frames, relaxed timeline skip threshold from `gap > 4` to `gap > 20 || gap < -20` so short Wi-Fi dips use Opus FEC/PLC, and surfaced `drift` counts in UI stats.
+
 ## [1.5.3] - 2026-12-02
 
 ### Added

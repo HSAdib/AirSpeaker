@@ -125,6 +125,7 @@ private:
     // ---------------------------------------------------------
     alignas(64) std::atomic<bool> mIsRunning{false};
     alignas(64) std::atomic<bool> mStreamResetPending{false};
+    alignas(64) std::atomic<bool> mPlayingAudio{false};
     std::thread mDecodeThread;
     std::mutex mConditionMutex;
     std::condition_variable mCondition;

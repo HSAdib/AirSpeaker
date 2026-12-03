@@ -220,7 +220,7 @@ class AudioStreamService : Service() {
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
-        val framesPerBlock = if (btActive) 960 else 480 // 20ms for BT A2DP/BLE, 10ms for wired/speaker
+        val framesPerBlock = 480 // 10ms writes into an 80ms BT / 40ms wired AudioTrack kernel FIFO
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
         val targetBufSize = (sampleRate * 4 * (if (btActive) 80 else 40)) / 1000
@@ -276,7 +276,21 @@ class AudioStreamService : Service() {
                 val sampleRate = 48000
                 val channelConfig = AudioFormat.CHANNEL_OUT_STEREO
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-                val framesPerBlock = if (btActive) 960 else 480
+                val framesPerBlock = 480
+
+                val primeTrackFifo: (AudioTrack, Boolean) -> Int = { targetTrack, isBt ->
+                    val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+                        .coerceAtLeast(framesPerBlock * 4 * 2)
+                    val targetBufSize = (sampleRate * 4 * (if (isBt) 80 else 40)) / 1000
+                    val bufSize = maxOf(minBufSize, targetBufSize)
+                    val primeShorts = ShortArray(framesPerBlock * 2)
+                    val maxPrimeBlocks = (bufSize / (framesPerBlock * 4)).coerceIn(2, 12)
+                    for (p in 0 until maxPrimeBlocks) {
+                        val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_NON_BLOCKING)
+                        if (w < primeShorts.size) break
+                    }
+                    bufSize
+                }
 
                 var track: AudioTrack? = null
                 try {
@@ -291,29 +305,17 @@ class AudioStreamService : Service() {
                         audioTrackInstance = track
                     }
 
-                    // Wait once for initial decoded PCM before starting AudioTrack
-                    val readyThresholdFrames = minOf(framesPerBlock, 480).toLong()
-                    var waitedMs = 0L
-                    while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
-                        val adv = AudioNative.getAdvancedStats()
-                        if (adv.pcmRingAvailableFrames >= readyThresholdFrames || (adv.pcmRingAvailableFrames > 0L && waitedMs >= 200L) || waitedMs >= 250L) {
-                            break
-                        }
-                        Thread.sleep(5)
-                        waitedMs += 5L
-                    }
-                    if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming || Thread.currentThread().isInterrupted) {
-                        return@Thread
-                    }
+                    // Pre-fill AudioTrack's internal FIFO with silence BEFORE play() so it runs
+                    // hardware-clocked at 1.0x real-time and never vacuums JitterBuffer's prebuffer.
+                    val bufSize = primeTrackFifo(track, btActive)
 
                     track.play()
                     activeBackendLabel = if (btActive) "BT • AudioTrack" else "AudioTrack"
-                    Log.i(TAG, "AudioTrack started: sessionId=${track.audioSessionId} label=$activeBackendLabel framesPerBlock=$framesPerBlock")
+                    Log.i(TAG, "AudioTrack started (primed): sessionId=${track.audioSessionId} label=$activeBackendLabel framesPerBlock=$framesPerBlock bufBytes=$bufSize")
                     serviceHandler.post { updateAudioEffects() }
 
                     val shortBuf = ShortArray(framesPerBlock * 2)
                     var consecutiveErrors = 0
-                    var needsFadeIn = true
 
                     while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
                         if (!AudioNative.isNativeLoaded) {
@@ -322,15 +324,6 @@ class AudioStreamService : Service() {
                         }
                         val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
                         if (framesRendered > 0) {
-                            if (needsFadeIn) {
-                                val rampFrames = minOf(framesRendered, 96)
-                                for (f in 0 until rampFrames) {
-                                    val g = f.toFloat() / rampFrames.toFloat()
-                                    shortBuf[f * 2] = (shortBuf[f * 2] * g).toInt().toShort()
-                                    shortBuf[f * 2 + 1] = (shortBuf[f * 2 + 1] * g).toInt().toShort()
-                                }
-                                needsFadeIn = false
-                            }
                             val shortsToWrite = framesRendered * 2
                             var written = 0
                             while (written < shortsToWrite && audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming) {
@@ -356,9 +349,9 @@ class AudioStreamService : Service() {
                                             }
                                         }
                                         if (track != null) {
+                                            primeTrackFifo(track, latestBt)
                                             track.play()
                                             consecutiveErrors = 0
-                                            needsFadeIn = true
                                             serviceHandler.post { updateAudioEffects() }
                                         } else {
                                             Thread.sleep(50)

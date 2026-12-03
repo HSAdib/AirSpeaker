@@ -743,7 +743,8 @@ void testOutOfOrderRecovery() {
     for (int i = 0; i < 3; ++i) {
         size_t got = pullFrames(jb, pcm, 240);
         TEST_ASSERT(got == 240, "must pull 240 frames");
-        TEST_ASSERT(pcm[0] == static_cast<int16_t>(1000 + i * 10), "sample mismatch");
+        const size_t sampleIdx = (i == 0) ? (96 * kJbChannels) : 0;
+        TEST_ASSERT(pcm[sampleIdx] == static_cast<int16_t>(1000 + i * 10), "sample mismatch");
         jb.processPacketsForTest();
     }
 
@@ -1235,6 +1236,55 @@ void testManual80msScalesRingBuffer() {
     TEST_PASS("testManual80msScalesRingBuffer");
 }
 
+void testPrebufferGateNoIdleUnderrunsAndFullRing() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(true);
+    jb.setAutoMode(true);
+    jb.setTargetBufferMs(30.0f);
+
+    // Push only 2 x 5ms packets (10ms) against 60ms BT auto target -> remains prebuffering
+    for (uint32_t seq = 0; seq < 2; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9500 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    std::vector<int16_t> pcm;
+    for (int i = 0; i < 10; ++i) {
+        size_t got = pullFrames(jb, pcm, 480);
+        TEST_ASSERT(got == 0, "readAudio must return 0 while prebuffering");
+    }
+    TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
+                "Idle/prebuffering readAudio calls must not increment underrunFrames()");
+
+    // Complete 12 packets (60ms total) so prebuffering exits and fills PCM ring
+    for (uint32_t seq = 2; seq < 12; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9500 + seq));
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 1920,
+                "PcmRingBuffer must already be filled to >= 1920 frames (40ms) before mPlayingAudio opens");
+
+    size_t got = pullFrames(jb, pcm, 480);
+    TEST_ASSERT(got == 480, "readAudio must return full 480 frames once prebuffer gate opens");
+    TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
+                "First read after prebuffer gate opens must have 0 underruns");
+    bool hasNonZero = false;
+    for (int16_t s : pcm) {
+        if (s != 0) {
+            hasNonZero = true;
+            break;
+        }
+    }
+    TEST_ASSERT(hasNonZero, "readAudio must output real non-zero audio after gate opens");
+    TEST_ASSERT(pcm[96 * kJbChannels] == 9500,
+                "After 96-frame startup fade-in, sample amplitude must reach full decoded signal");
+
+    TEST_PASS("testPrebufferGateNoIdleUnderrunsAndFullRing");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -1251,6 +1301,7 @@ void runJitterBufferTests() {
     testSinglePacketLossDoesNotDrainRing();
     testTransientWifiBurstNotPrematurelyTrimmed();
     testManual80msScalesRingBuffer();
+    testPrebufferGateNoIdleUnderrunsAndFullRing();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

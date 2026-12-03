@@ -1257,7 +1257,7 @@ struct SettingsStudioTab: View {
     @State private var listenPortInput: String = ""
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.4"
     }
 
     var body: some View {

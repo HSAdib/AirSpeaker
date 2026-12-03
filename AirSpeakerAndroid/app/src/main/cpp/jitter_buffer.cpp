@@ -15,6 +15,15 @@ static inline int64_t getNowMs() {
     ).count();
 }
 
+static inline void applyStartupRamp(int16_t* decodedBuf, int totalFrames) {
+    const int rampFrames = std::min(totalFrames, 96);
+    for (int f = 0; f < rampFrames; ++f) {
+        const float g = static_cast<float>(f) / static_cast<float>(rampFrames);
+        decodedBuf[f * 2] = static_cast<int16_t>(decodedBuf[f * 2] * g);
+        decodedBuf[f * 2 + 1] = static_cast<int16_t>(decodedBuf[f * 2 + 1] * g);
+    }
+}
+
 JitterBuffer::JitterBuffer() {
     auto now = std::chrono::steady_clock::now();
     int64_t nowMs = getNowMs();
@@ -72,6 +81,7 @@ void JitterBuffer::reset() {
     mConcealedPackets.store(0, std::memory_order_relaxed);
     mIntentionalDriftDrops.store(0, std::memory_order_relaxed);
     mStreamResetPending.store(false, std::memory_order_release);
+    mPlayingAudio.store(false, std::memory_order_release);
     mObservedCallbackFrames.store(240, std::memory_order_relaxed);
     mPcmRingBuffer.reset();
 
@@ -194,6 +204,11 @@ void JitterBuffer::pushPacket(const AudioPacket& packet) {
 }
 
 int JitterBuffer::readAudio(int16_t* out_samples, int num_frames) {
+    if (!out_samples || num_frames <= 0) return 0;
+    if (!mPlayingAudio.load(std::memory_order_acquire)) {
+        std::memset(out_samples, 0, static_cast<size_t>(num_frames) * 2 * sizeof(int16_t));
+        return 0;
+    }
     // REAL-TIME SAFE: Delegates directly to lock-free SPSC PCM Ring Buffer.
     // ZERO mutexes, ZERO allocations, ZERO opus decodes.
     return mPcmRingBuffer.readFrames(out_samples, num_frames);
@@ -320,6 +335,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         const bool wasStarted = mHasStarted;
         mHasStarted = false;
         mIsPrebuffering = true;
+        mPlayingAudio.store(false, std::memory_order_release);
         mHasPlayedAudio = false;
         mHasMissingSeqTracked = false;
         mMissingSeqTracked = 0;
@@ -452,8 +468,9 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     }
 
     const size_t minMapKeep = (effectiveTargetMs <= 15.0f) ? 1 : (btMode ? 4 : 2);
-    // Two-tier drift trimming outside decode loop:
-    // Tier 1 immediately caps true sink stalls; Tier 2 trims sustained clock drift with hysteresis.
+    bool gentleTimeCompress = false;
+    // Two-tier drift control outside decode loop:
+    // Tier 1 immediately caps true sink stalls; Tier 2 smoothly micro-resamples sustained drift without dropping packets.
     {
         std::lock_guard<std::mutex> lock(mPacketMutex);
         float currentQueuedMs = (mPacketMap.size() * pktDurMs)
@@ -477,18 +494,8 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         } else if (currentQueuedMs > (effectiveTargetMs + gentleHeadroomMs)) {
             if (mExcessBufferSinceMs == 0) {
                 mExcessBufferSinceMs = nowMs;
-            } else if ((nowMs - mExcessBufferSinceMs) >= 800 &&
-                       (mLastGentleTrimMs == 0 || (nowMs - mLastGentleTrimMs) >= 250) &&
-                       mPacketMap.size() > minMapKeep &&
-                       !mPacketMap.empty() &&
-                       mPacketMap.begin()->first == mExpectedSeq) {
-                auto oldest = mPacketMap.begin();
-                mExpectedSeq = oldest->first + 1;
-                mWorkerExpectedSeq.store(static_cast<uint32_t>(mExpectedSeq), std::memory_order_relaxed);
-                mPacketMap.erase(oldest);
-                mIntentionalDriftDrops.fetch_add(1, std::memory_order_relaxed);
-                mCrossfadeNextFrame = true;
-                mLastGentleTrimMs = nowMs;
+            } else if ((nowMs - mExcessBufferSinceMs) >= 1000) {
+                gentleTimeCompress = true;
             }
         } else {
             mExcessBufferSinceMs = 0;
@@ -513,6 +520,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 if (mPcmRingBuffer.getOccupiedFrames() == 0 &&
                     (sinceLastRxMs >= 250 || mConsecutiveLosses >= 16)) {
                     mIsPrebuffering = true;
+                    mPlayingAudio.store(false, std::memory_order_release);
                 }
                 break;
             }
@@ -520,12 +528,13 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             // If sequence is far behind, catch up to prevent stale playout
             uint64_t earliestSeq = mPacketMap.begin()->first;
             int64_t gap = static_cast<int64_t>(earliestSeq) - static_cast<int64_t>(mExpectedSeq);
-            if (gap > 4 || gap < -20 || (mConsecutiveLosses >= 2 && gap != 0)) {
+            if (gap > 20 || gap < -20) {
                 if (gap > 0) {
                     mLostCount.fetch_add(static_cast<uint64_t>(gap), std::memory_order_relaxed);
                 }
                 mExpectedSeq = earliestSeq;
                 mWorkerExpectedSeq.store(static_cast<uint32_t>(mExpectedSeq), std::memory_order_relaxed);
+                mCrossfadeNextFrame = true;
             }
 
             auto it = mPacketMap.find(mExpectedSeq);
@@ -603,7 +612,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
 
             // Stereo-coherent crossfade on recovery from loss or drift trim
             if ((mConsecutiveLosses > 0 || mCrossfadeNextFrame) && total_frames > 0 && !mLastValidFrame.empty()) {
-                int fade_frames = std::min({32, total_frames, static_cast<int>(mLastValidFrame.size() / 2)});
+                int fade_frames = std::min({128, total_frames, static_cast<int>(mLastValidFrame.size() / 2)});
                 if (fade_frames > 0) {
                     size_t tailOffset = mLastValidFrame.size() - static_cast<size_t>(fade_frames * 2);
                     for (size_t f = 0; f < static_cast<size_t>(fade_frames); ++f) {
@@ -619,7 +628,26 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             }
             mCrossfadeNextFrame = false;
 
+            if (gentleTimeCompress && total_frames >= 120) {
+                const int outFrames = total_frames - 1;
+                for (int f = 0; f < outFrames; ++f) {
+                    const double srcPos = (static_cast<double>(f) * static_cast<double>(total_frames)) / static_cast<double>(outFrames);
+                    const int idx0 = std::min(total_frames - 1, static_cast<int>(srcPos));
+                    const int idx1 = std::min(total_frames - 1, idx0 + 1);
+                    const float frac = static_cast<float>(srcPos - static_cast<double>(idx0));
+                    for (int ch = 0; ch < 2; ++ch) {
+                        const float s0 = static_cast<float>(decoded_buf[idx0 * 2 + ch]);
+                        const float s1 = static_cast<float>(decoded_buf[idx1 * 2 + ch]);
+                        decoded_buf[f * 2 + ch] = static_cast<int16_t>(std::lround(s0 + (s1 - s0) * frac));
+                    }
+                }
+                total_frames = outFrames;
+            }
+
             if (total_frames > 0) {
+                if (!mPlayingAudio.load(std::memory_order_relaxed) && mPcmRingBuffer.getOccupiedFrames() == 0) {
+                    applyStartupRamp(decoded_buf, total_frames);
+                }
                 mLastValidFrame.assign(decoded_buf, decoded_buf + total_frames * 2);
                 mPcmRingBuffer.writeFrames(decoded_buf, total_frames);
                 decodedAny = true;
@@ -708,6 +736,9 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             }
 
             if (total_frames > 0) {
+                if (!mPlayingAudio.load(std::memory_order_relaxed) && mPcmRingBuffer.getOccupiedFrames() == 0) {
+                    applyStartupRamp(decoded_buf, total_frames);
+                }
                 mLastValidFrame.assign(decoded_buf, decoded_buf + total_frames * 2);
                 mPcmRingBuffer.writeFrames(decoded_buf, total_frames);
                 decodedAny = true;
@@ -721,9 +752,14 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 mQueuedPacketCount.load(std::memory_order_relaxed) == 0 &&
                 (sinceLastRxMs >= 250 || mConsecutiveLosses >= 16)) {
                 mIsPrebuffering = true;
+                mPlayingAudio.store(false, std::memory_order_release);
                 break;
             }
         }
+    }
+    if (!mIsPrebuffering && !mPlayingAudio.load(std::memory_order_relaxed) &&
+        mPcmRingBuffer.getOccupiedFrames() >= std::min<size_t>(lowWaterFrames, 480)) {
+        mPlayingAudio.store(true, std::memory_order_release);
     }
     return decodedAny;
 }

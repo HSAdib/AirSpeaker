@@ -3032,14 +3032,14 @@ class MainActivity : AppCompatActivity() {
             val targetText = if (target % 1f == 0f) "${target.toInt()} ms" else String.format(java.util.Locale.US, "%.1f ms", target)
             binding.tvActiveTarget.text = targetText
             // Section 9: Do not mutate Material Slider with callback telemetry values
+            val adv = AudioNative.getAdvancedStats()
             binding.tvPps.text = "${stats.rxPps} pps"
-            binding.tvUnderruns.text = "${stats.underruns}"
+            binding.tvUnderruns.text = "${stats.underruns} (drift:${adv.intentionalDriftDrops})"
             binding.tvLostPackets.text = "${stats.lostPackets}"
             binding.tvLatePackets.text = "${stats.latePackets}"
             binding.tvCodec.text = if (stats.codec == 1) "Opus" else "PCM16"
 
             // Once-per-second advanced telemetry logging
-            val adv = AudioNative.getAdvancedStats()
             val currentTimeMs = SystemClock.elapsedRealtime()
             if (currentTimeMs - lastAdvLogTime >= 1000L) {
                 lastAdvLogTime = currentTimeMs

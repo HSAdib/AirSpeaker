@@ -62,6 +62,88 @@ def clear_timer_resolution(period_ms: int = 1) -> None:
         _winmm.timeEndPeriod(period_ms)
 
 
+class _HighResSleeper:
+    """High-resolution Windows waitable timer immune to Win11 background throttling."""
+
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002
+    TIMER_ALL_ACCESS = 0x001F0003
+    INFINITE = 0xFFFFFFFF
+
+    def __init__(self) -> None:
+        self._handle = None
+        self._kernel32 = None
+        self._due = None
+        if not sys.platform.startswith("win"):
+            return
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.CreateWaitableTimerExW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_wchar_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+            ]
+            k32.CreateWaitableTimerExW.restype = ctypes.c_void_p
+            k32.SetWaitableTimer.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_int64),
+                ctypes.c_long,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            k32.SetWaitableTimer.restype = ctypes.c_int
+            k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            k32.WaitForSingleObject.restype = ctypes.c_uint32
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+            k32.CloseHandle.restype = ctypes.c_int
+
+            handle = k32.CreateWaitableTimerExW(
+                None,
+                None,
+                self.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                self.TIMER_ALL_ACCESS,
+            )
+            if handle:
+                self._kernel32 = k32
+                self._handle = handle
+                self._due = ctypes.c_int64(0)
+        except Exception:
+            self._handle = None
+            self._kernel32 = None
+
+    def sleep(self, seconds: float) -> None:
+        if seconds <= 0.0:
+            return
+        if self._handle and self._kernel32 is not None:
+            try:
+                self._due.value = -max(1, int(seconds * 10_000_000))
+                if self._kernel32.SetWaitableTimer(
+                    self._handle,
+                    ctypes.byref(self._due),
+                    0,
+                    None,
+                    None,
+                    0,
+                ):
+                    self._kernel32.WaitForSingleObject(self._handle, self.INFINITE)
+                    return
+            except Exception:
+                pass
+        time.sleep(seconds)
+
+    def close(self) -> None:
+        handle = self._handle
+        k32 = self._kernel32
+        self._handle = None
+        self._kernel32 = None
+        if handle and k32 is not None:
+            try:
+                k32.CloseHandle(handle)
+            except Exception:
+                pass
+
+
 # ---------------------------------------------------------------------------
 # Adapter filtering
 # ---------------------------------------------------------------------------
@@ -542,6 +624,7 @@ class UDPSender:
     def _run(self) -> None:
         """Main sender loop — steady 5ms pacing without GIL spin or burst drops."""
         set_timer_resolution(1)
+        sleeper = _HighResSleeper()
         try:
             with self._lock:
                 frame_ms = self._frame_ms
@@ -676,18 +759,21 @@ class UDPSender:
                     next_tick += interval
                     now_after = time.monotonic()
                     q_depth = self._audio_queue.qsize()
-                    if q_depth >= 6:
-                        trim = 0.0010   # smoothly drain burst at +20% rate without back-to-back storms
-                    elif q_depth >= 3:
-                        trim = 0.0004   # gentle catch-up to keep latency low
-                    else:
-                        trim = 0.0
-                    sleep_time = (next_tick - now_after) - trim
-                    if sleep_time > 0:
-                        time.sleep(sleep_time)
+                    if q_depth >= 8:
+                        # Actually advance next_tick (-20% = 4.0ms/pkt) so bursts/clock drift drain smoothly
+                        next_tick -= interval * 0.20
+                    elif q_depth >= 4:
+                        # Gently advance next_tick (-8% = 4.6ms/pkt) to settle queue back to 1-2 frames
+                        next_tick -= interval * 0.08
+                    elif q_depth == 0 and next_tick < now_after:
+                        next_tick = now_after
+                    sleep_time = next_tick - now_after
+                    if sleep_time > 0.0003:
+                        sleeper.sleep(sleep_time)
                     elif sleep_time < -(interval * 2.0):
                         next_tick = now_after
         finally:
+            sleeper.close()
             clear_timer_resolution(1)
 
 
