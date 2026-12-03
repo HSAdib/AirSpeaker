@@ -115,6 +115,11 @@ void JitterBuffer::reset() {
     mLastFrameSamplesPerCh = 240;
     mPacketDurationMs.store(5.0f, std::memory_order_relaxed);
     std::fill(mLastValidFrame.begin(), mLastValidFrame.end(), 0);
+    mLastRingUnderrunMs = 0;
+    mRecentUnderrunCount = 0;
+    mLowBufferSinceMs = 0;
+    mLastConcealedL = 0;
+    mLastConcealedR = 0;
     mLastReadSampleL = 0;
     mLastReadSampleR = 0;
 
@@ -341,11 +346,11 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             size_t targetFrames = static_cast<size_t>(
                 std::llround((static_cast<double>(sr) * static_cast<double>(target)) / 1000.0)
             );
-            size_t desiredRing = (target < 40.0f)
-                ? static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.65) / 1000.0))
-                : static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.80) / 1000.0));
+            size_t desiredRing = static_cast<size_t>(
+                std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.80) / 1000.0)
+            );
             const size_t routeFloor = (target >= 25.0f)
-                ? std::max<size_t>(720, std::max(callbackFloor, obsFrames * 2))
+                ? std::max<size_t>(960, std::max(callbackFloor, obsFrames * 2))
                 : callbackFloor;
             size_t lw = std::clamp<size_t>(
                 std::max(routeFloor, (target <= 15.0f) ? targetFrames : desiredRing),
@@ -379,7 +384,19 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     uint64_t curRingUnderruns = mPcmRingBuffer.underrunFrames();
     if (!mIsPrebuffering && mHasPlayedAudio && curRingUnderruns > mLastObservedRingUnderrunFrames) {
         mLastObservedRingUnderrunFrames = curRingUnderruns;
-        if (mPcmRingBuffer.getOccupiedFrames() == 0) {
+        if (mLastRingUnderrunMs > 0 && (nowMs - mLastRingUnderrunMs) <= 350) {
+            mRecentUnderrunCount++;
+        } else {
+            mRecentUnderrunCount = 1;
+        }
+        mLastRingUnderrunMs = nowMs;
+
+        if (mPcmRingBuffer.getOccupiedFrames() == 0 && mRecentUnderrunCount >= 2) {
+            mIsPrebuffering = true;
+            mPlayingAudio.store(false, std::memory_order_release);
+            mRecentUnderrunCount = 0;
+            mLowBufferSinceMs = 0;
+        } else if (mPcmRingBuffer.getOccupiedFrames() == 0) {
             mRecoveringFromUnderrun = true;
         }
         if (autoMode) {
@@ -442,6 +459,11 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         mMissingSeqStartMs = 0;
         mExcessBufferSinceMs = 0;
         mLastGentleTrimMs = 0;
+        mLastRingUnderrunMs = 0;
+        mRecentUnderrunCount = 0;
+        mLowBufferSinceMs = 0;
+        mLastConcealedL = 0;
+        mLastConcealedR = 0;
         if (resetReq) {
             mPcmRingBuffer.flushFromProducer();
         }
@@ -625,6 +647,22 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         mQueuedPacketCount.store(mPacketMap.size(), std::memory_order_relaxed);
     }
 
+    bool gentleTimeExpand = false;
+    if (!btMode && !gentleTimeCompress && !mIsPrebuffering) {
+        float liveQueuedMs = (mQueuedPacketCount.load(std::memory_order_relaxed) * pktDurMs)
+            + mPcmRingBuffer.getOccupiedMs(static_cast<int>(sampleRate));
+        if (liveQueuedMs < (operationalTargetMs * 0.72f) &&
+            mPcmRingBuffer.getOccupiedFrames() < lowWaterFrames) {
+            if (mLowBufferSinceMs == 0) {
+                mLowBufferSinceMs = nowMs;
+            } else if ((nowMs - mLowBufferSinceMs) >= 120) {
+                gentleTimeExpand = true;
+            }
+        } else {
+            mLowBufferSinceMs = 0;
+        }
+    }
+
     bool decodedAny = false;
 
     // Decode ahead of the callback by one burst (high-water) so 10ms targets cannot run the ring dry
@@ -736,6 +774,19 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             // otherwise stereo-coherent crossfade from mLastValidFrame on packet loss/drift trim.
             if (mRecoveringFromUnderrun && total_frames > 0) {
                 applyZeroFadeIn(decoded_buf, total_frames);
+            } else if (mCurrentCodec == CODEC_PCM16 && mConsecutiveLosses > 0 && total_frames > 0) {
+                const int fadeFrames = std::min(64, total_frames);
+                const float startL = static_cast<float>(mLastConcealedL);
+                const float startR = static_cast<float>(mLastConcealedR);
+                for (int f = 0; f < fadeFrames; ++f) {
+                    const float alpha = static_cast<float>(f + 1) / static_cast<float>(fadeFrames);
+                    decoded_buf[f * 2] = static_cast<int16_t>(
+                        std::lround(startL * (1.0f - alpha) + static_cast<float>(decoded_buf[f * 2]) * alpha)
+                    );
+                    decoded_buf[f * 2 + 1] = static_cast<int16_t>(
+                        std::lround(startR * (1.0f - alpha) + static_cast<float>(decoded_buf[f * 2 + 1]) * alpha)
+                    );
+                }
             } else if ((mConsecutiveLosses > 0 || mCrossfadeNextFrame) && total_frames > 0 && !mLastValidFrame.empty()) {
                 int fade_frames = std::min({128, total_frames, static_cast<int>(mLastValidFrame.size() / 2)});
                 if (fade_frames > 0) {
@@ -759,6 +810,20 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 const int outFrames = total_frames - dropSamples;
                 for (int f = 0; f < outFrames; ++f) {
                     const double srcPos = (static_cast<double>(f) * static_cast<double>(total_frames)) / static_cast<double>(outFrames);
+                    const int idx0 = std::min(total_frames - 1, static_cast<int>(srcPos));
+                    const int idx1 = std::min(total_frames - 1, idx0 + 1);
+                    const float frac = static_cast<float>(srcPos - static_cast<double>(idx0));
+                    for (int ch = 0; ch < 2; ++ch) {
+                        const float s0 = static_cast<float>(decoded_buf[idx0 * 2 + ch]);
+                        const float s1 = static_cast<float>(decoded_buf[idx1 * 2 + ch]);
+                        decoded_buf[f * 2 + ch] = static_cast<int16_t>(std::lround(s0 + (s1 - s0) * frac));
+                    }
+                }
+                total_frames = outFrames;
+            } else if (gentleTimeExpand && total_frames >= 120 && total_frames < 960) {
+                const int outFrames = total_frames + 1;
+                for (int f = outFrames - 1; f >= 0; --f) {
+                    const double srcPos = (static_cast<double>(f) * static_cast<double>(total_frames - 1)) / static_cast<double>(outFrames - 1);
                     const int idx0 = std::min(total_frames - 1, static_cast<int>(srcPos));
                     const int idx1 = std::min(total_frames - 1, idx0 + 1);
                     const float frac = static_cast<float>(srcPos - static_cast<double>(idx0));
@@ -803,21 +868,27 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 mMissingSeqStartMs = waitNowMs;
             }
             const int64_t waitMs = waitNowMs - mMissingSeqStartMs;
-            const int64_t maxReorderWaitMs = (!autoMode && operationalTargetMs <= 15.0f)
+            const int64_t baseReorderWaitMs = (!autoMode && operationalTargetMs <= 15.0f)
                 ? 0
                 : (btMode
                       ? 30
-                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.45f)), 6, 15));
+                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.35f)), 4, 12));
+            const float ringHeadroomMs = (ringNowFrames > urgentDecodeFrames)
+                ? (static_cast<float>(ringNowFrames - urgentDecodeFrames) * 1000.0f / static_cast<float>(sampleRate))
+                : 0.0f;
+            const int64_t safeWaitMs = btMode
+                ? baseReorderWaitMs
+                : std::min<int64_t>(baseReorderWaitMs, static_cast<int64_t>(std::floor(std::max(0.0f, ringHeadroomMs - 2.0f))));
             const uint64_t maxAheadSpan = std::clamp<uint64_t>(
                 static_cast<uint64_t>(std::llround((operationalTargetMs * 0.35f) / pktDurMs)),
                 2,
                 8
             );
-            if (maxReorderWaitMs > 0 &&
+            if (safeWaitMs > 0 &&
                 ringNowFrames > urgentDecodeFrames &&
                 aheadSpan <= maxAheadSpan &&
                 mapCountNow < 24 &&
-                waitMs < maxReorderWaitMs) {
+                waitMs < safeWaitMs) {
                 break;
             }
 
@@ -863,7 +934,12 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 } else if (!mPlayingAudio.load(std::memory_order_relaxed) && mPcmRingBuffer.getOccupiedFrames() == 0) {
                     applyStartupRamp(decoded_buf, total_frames);
                 }
-                mLastValidFrame.assign(decoded_buf, decoded_buf + total_frames * 2);
+                if (mCurrentCodec != CODEC_PCM16) {
+                    mLastValidFrame.assign(decoded_buf, decoded_buf + total_frames * 2);
+                } else {
+                    mLastConcealedL = decoded_buf[(total_frames - 1) * 2];
+                    mLastConcealedR = decoded_buf[(total_frames - 1) * 2 + 1];
+                }
                 mPcmRingBuffer.writeFrames(decoded_buf, total_frames);
                 decodedAny = true;
             }
@@ -901,10 +977,12 @@ void JitterBuffer::concealPcmGap(int frames, int16_t* out_buf) {
         ? 0.0f
         : std::pow(0.65f, static_cast<float>(mConsecutiveLosses + 1));
 
+    const bool reversePass = (mConsecutiveLosses % 2) == 0;
     for (int f = 0; f < frames; ++f) {
         const float t = (frames > 1) ? (static_cast<float>(f) / static_cast<float>(frames - 1)) : 1.0f;
         const float g = startGain + (endGain - startGain) * t;
-        const int srcIdx = (srcFrames - 1) - (f % srcFrames);
+        const int offset = f % srcFrames;
+        const int srcIdx = reversePass ? ((srcFrames - 1) - offset) : offset;
         for (int ch = 0; ch < mChannels; ++ch) {
             out_buf[f * mChannels + ch] = static_cast<int16_t>(
                 std::lround(static_cast<float>(mLastValidFrame[srcIdx * mChannels + ch]) * g)

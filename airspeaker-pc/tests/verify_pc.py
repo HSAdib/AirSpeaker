@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.6.1")
+        self.assertEqual(version.APP_VERSION, "1.6.5")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2989,6 +2989,214 @@ class RegressionFixesTest(unittest.TestCase):
         self.assertIn("android:stepSize=\"0.02\"", layout_xml)
         self.assertIn("syncFeedbackText", ios_engine)
         self.assertIn("atomicAllowedSenderIps.contains(senderIp)", ios_engine)
+
+    def test_v162_config_request_handshake_play_serve_isolation_and_vs_volume(self):
+        import collections
+        import queue
+        from unittest.mock import MagicMock, patch
+        import numpy as np
+        import audio_output
+        import ui
+
+        class _Var:
+            def __init__(self, v):
+                self._v = v
+            def get(self):
+                return self._v
+            def set(self, v):
+                self._v = v
+
+        class _Lbl:
+            def __init__(self):
+                self.text = ""
+                self.fg = ""
+            def config(self, **kw):
+                if "text" in kw:
+                    self.text = kw["text"]
+                if "fg" in kw:
+                    self.fg = kw["fg"]
+
+        app = self._make_mock_ui_app()
+        app.root = MagicMock()
+        app._ui_queue = queue.Queue()
+        app._session_id = 5150
+        app._config_rev = 5
+        app._seen_sync_ids = collections.deque(maxlen=32)
+        app._last_applied_rev_by_session = {}
+        app._party_streaming = False
+        app._normal_streaming = True
+        app._streaming = False
+        app._party_joined_active = False
+        app._play_active = False
+        app._play_selected_server_ip = "192.168.1.55"
+        app._manual_ip_override = None
+        app._is_dragging_slider = False
+        app._last_local_slider_time = 0.0
+        app._buffer_sync_after_id = None
+        app._gain_sync_after_id = None
+        app._sync_badge_after_id = None
+        app._last_buf_slider_val = 30.0
+        app._last_gain_slider_val = 1.0
+        app._party_lock = __import__("threading").Lock()
+        app._party_devices = {}
+        app._suppress_sync = False
+
+        app.ip_var = _Var("192.168.1.55")
+        app.buffer_mode_var = _Var("AUTO")
+        app.custom_buffer_var = _Var(30.0)
+        app.codec_var = _Var(0)
+        app.bitrate_var = _Var("192")
+        app.frame_ms_var = _Var("5")
+        app.audio_profile_var = _Var("BALANCED")
+        app.volume_gain_var = _Var(1.0)
+        app.muted_var = _Var(False)
+        app.direction_var = _Var("PC_TO_PHONE")
+        app.sync_os_vol_var = _Var(True)
+        app.use_virtual_speaker_var = _Var(False)
+        app.play_target_var = _Var("30.0 ms")
+        app.conn_device_name_var = _Var("Pixel 9")
+        app.conn_device_ip_var = _Var("")
+        app.sync_rev_label = _Lbl()
+        app.gain_val_label = _Lbl()
+        app.conn_vol_pct_label = _Lbl()
+        app.mute_btn = MagicMock()
+        buf_lbl = _Lbl()
+        app._buffer_val_labels = [buf_lbl]
+        app.buffer_val_label = _Lbl()
+        badge_lbl = _Lbl()
+        app._sync_badge_labels = [badge_lbl]
+
+        app._adapter_data = [{"ip": "192.168.1.10", "is_up": True}]
+        app._control_listener = MagicMock()
+        app._control_listener._get_local_ips.return_value = {"192.168.1.10"}
+        app._get_local_adapter_ips = lambda: ui.AirSpeakerApp._get_local_adapter_ips(app)
+        app._check_target_server_ownership = lambda msg: ui.AirSpeakerApp._check_target_server_ownership(app, msg)
+        app._get_current_config = lambda: ui.AirSpeakerApp._get_current_config(app)
+        app._update_sync_badge = lambda st="idle", peer="": ui.AirSpeakerApp._update_sync_badge(app, st, peer)
+        app._flash_sync_badge = lambda src="": ui.AirSpeakerApp._flash_sync_badge(app, src)
+        app._set_os_volume_async = lambda v, m: ui.AirSpeakerApp._set_os_volume_async(app, v, m)
+        app._get_all_target_ips = lambda: ["192.168.1.55"]
+        app._discovered_servers = {}
+        app._udp_sender = None
+        app._phone_receiver = None
+        app._party_join_receiver = None
+        app._audio_capture = None
+        app._level_canvas = MagicMock()
+        app._level_canvas.winfo_width.return_value = 200
+        app._level_bar = 1
+        app._peak_level = 0.0
+        app._last_graph_tick = 0.0
+
+        sent_calls = []
+        app._send_config_reliable = lambda targets, cfg: sent_calls.append((list(targets), dict(cfg)))
+
+        # 1. CONFIG_REQUEST triggers force_sync=True CONFIG_SYNC reply without target_server_ip
+        app._ui_queue.put(("config_request", {
+            "type": "CONFIG_REQUEST",
+            "_sender_ip": "192.168.1.55",
+            "target_server_ip": "192.168.1.10",
+        }))
+        ui.AirSpeakerApp._process_ui_queue(app)
+        self.assertEqual(len(sent_calls), 1)
+        req_targets, req_cfg = sent_calls[0]
+        self.assertEqual(req_targets, ["192.168.1.55"])
+        self.assertEqual(req_cfg["type"], "CONFIG_SYNC")
+        self.assertIs(req_cfg["force_sync"], True)
+        self.assertNotIn("target_server_ip", req_cfg)
+
+        # force_sync=True applies even when rev <= last_sess_rev, while identical sync_id still deduplicates
+        ui.AirSpeakerApp._apply_incoming_config(app, {
+            "type": "CONFIG_SYNC",
+            "_sender_ip": "192.168.1.55",
+            "device": "Pixel 9",
+            "session_id": 777,
+            "rev": 10,
+            "sync_id": 101,
+            "custom_buffer_ms": 30.0,
+        })
+        self.assertEqual(app.custom_buffer_var.get(), 30.0)
+        ui.AirSpeakerApp._apply_incoming_config(app, {
+            "type": "CONFIG_SYNC",
+            "_sender_ip": "192.168.1.55",
+            "device": "Pixel 9",
+            "session_id": 777,
+            "rev": 3,
+            "sync_id": 102,
+            "force_sync": True,
+            "custom_buffer_ms": 45.0,
+        })
+        self.assertEqual(app.custom_buffer_var.get(), 45.0)
+        ui.AirSpeakerApp._apply_incoming_config(app, {
+            "type": "CONFIG_SYNC",
+            "_sender_ip": "192.168.1.55",
+            "device": "Pixel 9",
+            "session_id": 777,
+            "rev": 3,
+            "sync_id": 102,
+            "force_sync": True,
+            "custom_buffer_ms": 80.0,
+        })
+        self.assertEqual(app.custom_buffer_var.get(), 45.0)
+
+        # 2. _on_local_setting_changed() isolates target_server_ip between Play and Serve targets
+        sent_calls.clear()
+        app._party_streaming = False
+        app._normal_streaming = False
+        app._play_selected_server_ip = "192.168.1.60"
+        app._get_all_target_ips = lambda: ["192.168.1.70"]
+        ui.AirSpeakerApp._on_local_setting_changed(app)
+        self.assertEqual(len(sent_calls), 2)
+        self.assertEqual(sent_calls[0][0], ["192.168.1.60"])
+        self.assertEqual(sent_calls[0][1].get("target_server_ip"), "192.168.1.60")
+        self.assertEqual(sent_calls[1][0], ["192.168.1.70"])
+        self.assertNotIn("target_server_ip", sent_calls[1][1])
+
+        # 3. Virtual Speaker double-attenuation guard in _on_gain_slider_changed()
+        with patch.object(ui, "set_system_volume_and_mute") as mock_set_vol:
+            app._streaming = True
+            app.use_virtual_speaker_var = _Var(True)
+            app.sync_os_vol_var = _Var(True)
+            app._last_gain_slider_val = 1.0
+            ui.AirSpeakerApp._on_gain_slider_changed(app, 0.50)
+            mock_set_vol.assert_not_called()
+
+            app.use_virtual_speaker_var = _Var(False)
+            ui.AirSpeakerApp._on_gain_slider_changed(app, 0.60)
+            mock_set_vol.assert_called_once_with(0.60, False)
+
+        # 4. AudioReceiver ping-pong concealment preserves _last_valid_frame with zero double attenuation
+        rx = audio_output.AudioReceiver()
+        rx._follow_default_output = False
+        rx._last_endpoint_check_time = time.monotonic() + 60.0
+        rx._running = True
+        rx._is_prebuffering = False
+        rx._last_rx_time = time.monotonic()
+        rx._conceal_count = 0
+        rx._muted = False
+        rx._is_bluetooth_output = False
+        rx._last_channels = 2
+        rx._frame_duration_ms = 5.0
+        rx._stream = object()
+
+        ramp = np.repeat(np.arange(1, 241, dtype="<i2")[:, None] * 100, 2, axis=1)
+        raw_bytes = ramp.tobytes()
+        rx._last_valid_frame = raw_bytes
+        written = []
+
+        def _capture_write(pcm_bytes, channels):
+            written.append(np.frombuffer(pcm_bytes, dtype="<i2").reshape(-1, channels).copy())
+            if len(written) >= 2:
+                rx._running = False
+
+        rx._render_and_write = _capture_write
+        rx._play_loop()
+
+        self.assertEqual(len(written), 2)
+        self.assertEqual(rx._last_valid_frame, raw_bytes)
+        self.assertEqual(int(written[0][0, 0]), 24000)
+        self.assertEqual(int(written[0][-1, 0]), 65)
+        self.assertEqual(int(written[1][0, 0]), 65)
+        self.assertEqual(int(written[1][-1, 0]), 10140)
 
 
 def main() -> None:

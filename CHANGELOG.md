@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.5] - 2026-12-04
+
+### Fixed
+- **Low-Delay (`< 30–40 ms`) Anti-Starvation & Ping-Pong Concealment (`jitter_buffer.h`, `jitter_buffer.cpp`, `audio_output.py`, `AudioStreamService.kt`, `test_native_pipeline.cpp`)**:
+  - Restored `0.80` manual ring target scaling and `std::max(960, ...)` `routeFloor` at `>= 25 ms`, added repeated-underrun storm detection (`<= 350 ms` window) to fast re-prebuffer instead of 0 ms edge-surfing, added `gentleTimeExpand` (`240 -> 241` frames) when below `72%` target for `>= 120 ms`, and capped wired reorder waits by live ring headroom (`ringHeadroomMs - 2 ms`).
+  - Replaced single-direction PLC with alternating C0-continuous ping-pong reversal across both `JitterBuffer::concealPcmGap()` and PC `AudioReceiver._play_loop()`, preserved `mLastValidFrame` / `_last_valid_frame` untouched across PCM16 loss runs, and added a `<= 64`-frame crossfade from `(mLastConcealedL, mLastConcealedR)` upon real packet recovery.
+  - Increased wired `AudioTrack` buffer allocation to `framesPerBlock * 3` (`720` frames) and primed `1` silent block on startup.
+- **Cross-Platform `CONFIG_REQUEST` Handshake & Sync Polish (`network.py`, `ui.py`, `ControlChannel.kt`, `AudioStreamService.kt`, `MainActivity.kt`, `activity_main.xml`, `AirSpeakerEngine.swift`, `verify_pc.py`)**:
+  - Added UDP `5005` `CONFIG_REQUEST` + `force_sync` handshake across Desktop, Android, and iOS so reconnecting and initial handshakes synchronize state immediately even across stale session revisions while preserving `sync_id` deduplication.
+  - Isolated `target_server_ip` between Play and Serve targets in `ui.py`, protected Virtual Speaker streaming from OS volume polling/writes in `ui.py`, synchronized `AudioStreamService` slider-drag guards, added spinner debounce protection (`suppressSpinnerUntilMs`), removed forced `PHONE_TO_PC` tab switching, and added persistent connection sync badges on Desktop and Android.
+
 ## [1.6.1] - 2026-12-04
 
 ### Fixed

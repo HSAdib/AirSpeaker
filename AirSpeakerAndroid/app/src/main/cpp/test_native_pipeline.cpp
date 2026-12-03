@@ -1560,24 +1560,108 @@ void testLowDelayConcealmentAndUnderrunDeclick() {
         jb.processPacketsForTest();
 
         TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 1");
-        auto pkt5 = makeRampPcmPacket(5); // drop seq 4 intentionally
-        jb.pushPacket(pkt5.data(), pkt5.size());
+        auto pkt6 = makeRampPcmPacket(6); // drop seq 4 and seq 5 intentionally (2 consecutive losses)
+        jb.pushPacket(pkt6.data(), pkt6.size());
         jb.processPacketsForTest();
 
         TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 2");
-        auto pkt6 = makeRampPcmPacket(6);
-        jb.pushPacket(pkt6.data(), pkt6.size());
+        auto pkt7 = makeRampPcmPacket(7);
+        jb.pushPacket(pkt7.data(), pkt7.size());
         jb.processPacketsForTest();
 
         TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 3");
         TEST_ASSERT(pcm[239 * kJbChannels] == 24000, "seq 3 must end cleanly at +24000 ramp peak");
 
-        std::vector<int16_t> concealed;
-        TEST_ASSERT(pullFrames(jb, concealed, 240) == 240, "Must pull concealed seq 4");
-        TEST_ASSERT(concealed[0] >= 23800 && concealed[0] <= 24000,
-                    "Concealed packet must start continuously at previous ramp end (mirrored, no step cliff)");
-        TEST_ASSERT(concealed[239 * kJbChannels] >= 50 && concealed[239 * kJbChannels] <= 100,
-                    "Concealed packet tail must fade smoothly down toward silence");
+        std::vector<int16_t> concealed1;
+        TEST_ASSERT(pullFrames(jb, concealed1, 240) == 240, "Must pull concealed seq 4");
+        TEST_ASSERT(concealed1[0] >= 23800 && concealed1[0] <= 24000,
+                    "Concealed packet 1 must start continuously at previous ramp end (mirrored, no step cliff)");
+        TEST_ASSERT(concealed1[239 * kJbChannels] >= 50 && concealed1[239 * kJbChannels] <= 100,
+                    "Concealed packet 1 tail must fade smoothly down toward ~65");
+
+        std::vector<int16_t> concealed2;
+        TEST_ASSERT(pullFrames(jb, concealed2, 240) == 240, "Must pull concealed seq 5");
+        TEST_ASSERT(concealed2[0] >= 50 && concealed2[0] <= 100,
+                    "Concealed packet 2 must mirror forward starting cleanly near ~65 without jumping back to 24000");
+        TEST_ASSERT(concealed2[239 * kJbChannels] >= 10000 && concealed2[239 * kJbChannels] <= 10300,
+                    "Concealed packet 2 tail must ramp to ~10140 without double attenuation (preserving mLastValidFrame)");
+
+        auto pkt8 = makeRampPcmPacket(8);
+        jb.pushPacket(pkt8.data(), pkt8.size());
+        jb.processPacketsForTest();
+        std::vector<int16_t> recovered;
+        TEST_ASSERT(pullFrames(jb, recovered, 240) == 240, "Must pull recovered seq 6 after 2 losses");
+        TEST_ASSERT(recovered[0] > 9500 && recovered[0] < 10300,
+                    "First sample after 2 PCM16 losses must crossfade smoothly from concealed2 tail without step click");
+    }
+
+    // Part C: Anti-edge-surfing fast re-prebuffer on repeated underruns within 350 ms
+    {
+        JitterBuffer jb;
+        jb.setBluetoothMode(false);
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(25.0f);
+        jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+
+        for (uint32_t seq = 0; seq < 6; ++seq) {
+            auto pkt = makeTaggedPcmPacket(seq, 15000);
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+        const size_t occupied = jb.getRingOccupiedFramesForTest();
+        TEST_ASSERT(occupied >= 960, "Manual 25ms must fill ring with route floor >= 960 frames");
+
+        std::vector<int16_t> pcm;
+        TEST_ASSERT(pullFrames(jb, pcm, occupied + 240) == occupied, "First underrun drains ring");
+        jb.processPacketsForTest(); // Detects underrun #1 and decodes seq 5 (240 frames)
+
+        TEST_ASSERT(pullFrames(jb, pcm, 480) == 240, "Second underrun within 350ms empties ring again");
+
+        auto pkt6 = makeTaggedPcmPacket(6, 15000);
+        jb.pushPacket(pkt6.data(), pkt6.size());
+        jb.processPacketsForTest(); // Detects underrun #2 within 350ms -> must re-enter prebuffering
+        TEST_ASSERT(jb.readAudio(pcm.data(), 240) == 0,
+                    "Repeated underrun storm must re-enter prebuffering cleanly instead of edge-surfing at 0ms");
+
+        for (uint32_t seq = 7; seq < 12; ++seq) {
+            auto pkt = makeTaggedPcmPacket(seq, 15000);
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240,
+                    "After refilling to target, JitterBuffer must resume smooth playback");
+    }
+
+    // Part D: Gentle time-expansion (240 -> 241 frames) when buffer sits < 72% target for > 120 ms
+    {
+        JitterBuffer jb;
+        jb.setBluetoothMode(false);
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(30.0f); // lowWaterFrames = 1152 (24ms), 72% target = 21.6ms
+        jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+
+        for (uint32_t seq = 0; seq < 6; ++seq) {
+            auto pkt = makeRampPcmPacket(seq);
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+
+        std::vector<int16_t> pcm;
+        const size_t occ = jb.getRingOccupiedFramesForTest();
+        TEST_ASSERT(occ >= 480, "Prebuffer must populate ring");
+        TEST_ASSERT(pullFrames(jb, pcm, occ - 240) == occ - 240, "Leave 240 frames (5ms) in ring");
+
+        jb.processPacketsForTest(); // latches mLowBufferSinceMs while liveQueuedMs = 5ms < 21.6ms
+        std::this_thread::sleep_for(std::chrono::milliseconds(130));
+
+        auto pkt6 = makeRampPcmPacket(6); // 5ms -> liveQueuedMs = 10ms < 21.6ms
+        jb.pushPacket(pkt6.data(), pkt6.size());
+        jb.processPacketsForTest();
+
+        TEST_ASSERT(jb.getRingOccupiedFramesForTest() == 481,
+                    "Sustained low buffer (>120ms below 72% target) must expand 240-frame packet to 241 frames (240+241=481)");
+        TEST_ASSERT(jb.getStatsSnapshot().intentionalDriftDrops == 0,
+                    "Gentle time-expansion must incur 0 drift drops");
     }
 
     TEST_PASS("testLowDelayConcealmentAndUnderrunDeclick");

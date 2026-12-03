@@ -400,6 +400,7 @@ class AirSpeakerApp:
             on_config_sync=self._on_config_sync_received,
             on_pc_announce=self._on_pc_announce,
             on_party_kick=self._on_party_kicked,
+            on_config_request=self._on_config_request,
         )
         self._control_listener.start()
         self._control_listener.set_target_ip(self.ip_var.get().strip())
@@ -450,7 +451,7 @@ class AirSpeakerApp:
             font=FONT_UI_XS, anchor="w",
         ).pack(side="left")
         badge_lbl = tk.Label(
-            hdr_row, text="", bg=CARD_BG, fg=ACCENT,
+            hdr_row, text="○ Local only (not connected)", bg=CARD_BG, fg="#8E9BB0",
             font=FONT_UI_XS, anchor="e",
         )
         badge_lbl.pack(side="right")
@@ -483,13 +484,20 @@ class AirSpeakerApp:
         self.buffer_val_label = lbl
         return bf
 
-    def _flash_sync_badge(self, source_name: str = "") -> None:
-        text = f"✓ Synced from {source_name}" if source_name else "✓ Synced"
-        for lbl in getattr(self, "_sync_badge_labels", []):
-            try:
-                lbl.config(text=text)
-            except Exception:
-                pass
+    def _update_sync_badge(self, state: str = "idle", peer_name: str = "") -> None:
+        rev = getattr(self, "_config_rev", 0)
+        if peer_name:
+            self._last_sync_peer_name = peer_name
+        conn_name = getattr(self, "_connected_phone_name", "")
+        if conn_name == "Waiting for phone...":
+            conn_name = ""
+        clean_peer = (
+            peer_name
+            or getattr(self, "_last_sync_peer_name", "")
+            or conn_name
+            or getattr(self, "_play_selected_server_ip", "")
+            or "Peer"
+        )
         prev_id = getattr(self, "_sync_badge_after_id", None)
         if prev_id is not None and hasattr(self, "root"):
             try:
@@ -497,18 +505,39 @@ class AirSpeakerApp:
             except Exception:
                 pass
             self._sync_badge_after_id = None
-        if hasattr(self, "root") and hasattr(self.root, "after"):
-            def _clear_badge() -> None:
-                self._sync_badge_after_id = None
-                for lbl in getattr(self, "_sync_badge_labels", []):
-                    try:
-                        lbl.config(text="")
-                    except Exception:
-                        pass
+
+        if state == "synced":
+            text = f"✓ Synced with {clean_peer} (Rev {rev})"
+            color = "#3DD68C"
+        elif state == "sending":
+            text = f"↑ Syncing (Rev {rev})..."
+            color = "#5B9CF6"
+        else:
+            text = "○ Local only (not connected)"
+            color = "#8E9BB0"
+
+        for lbl in getattr(self, "_sync_badge_labels", []):
             try:
-                self._sync_badge_after_id = self.root.after(2200, _clear_badge)
+                lbl.config(text=text, fg=color)
             except Exception:
                 pass
+
+        if state == "sending" and hasattr(self, "root") and hasattr(self.root, "after"):
+            def _restore_synced() -> None:
+                self._sync_badge_after_id = None
+                has_peer = bool(
+                    getattr(self, "_play_selected_server_ip", "")
+                    or (hasattr(self, "ip_var") and self.ip_var.get().strip())
+                    or getattr(self, "_party_devices", None)
+                )
+                self._update_sync_badge("synced" if has_peer else "disconnected", clean_peer)
+            try:
+                self._sync_badge_after_id = self.root.after(900, _restore_synced)
+            except Exception:
+                pass
+
+    def _flash_sync_badge(self, source_name: str = "") -> None:
+        AirSpeakerApp._update_sync_badge(self, "synced", source_name)
 
     def _build_eq_corner_button(self, parent: tk.Misc, ctx_key: str, title_label: str) -> StudioButton:
         if not hasattr(self, "_eq_corner_buttons"):
@@ -2693,6 +2722,8 @@ class AirSpeakerApp:
             self._udp_sender.clear_primary_target()
 
         self._update_combined_status()
+        if not getattr(self, "_play_selected_server_ip", "") and not getattr(self, "_party_devices", None):
+            self._update_sync_badge("disconnected")
         self._schedule_save_config(250)
 
     def _on_manual_ip_applied(self, event=None) -> None:
@@ -2708,6 +2739,8 @@ class AirSpeakerApp:
         if self._normal_streaming and self._udp_sender:
             self._udp_sender.update_target(new_ip, new_port)
             self._update_combined_status()
+        if not getattr(self, "_play_selected_server_ip", "") and not getattr(self, "_party_devices", None):
+            self._update_sync_badge("disconnected")
         self._schedule_save_config(250)
         send_control_message(new_ip, self._get_current_config(), CONTROL_PORT)
 
@@ -2868,15 +2901,26 @@ class AirSpeakerApp:
 
         if self._party_streaming:
             targets = self._get_all_target_ips()
+            if targets:
+                self._send_config_reliable(targets, cfg)
+                if callable(getattr(self, "_update_sync_badge", None)):
+                    self._update_sync_badge("sending")
         else:
-            targets = []
-            if self._play_selected_server_ip:
-                targets.append(self._play_selected_server_ip)
-            for t in self._get_all_target_ips():
-                if t and t not in targets:
-                    targets.append(t)
-        if targets:
-            self._send_config_reliable(targets, cfg)
+            play_tgt = getattr(self, "_play_selected_server_ip", "")
+            serve_tgts = [t for t in self._get_all_target_ips() if t and t != play_tgt]
+            sent_any = False
+            if play_tgt:
+                play_cfg = dict(cfg)
+                play_cfg["target_server_ip"] = play_tgt
+                self._send_config_reliable([play_tgt], play_cfg)
+                sent_any = True
+            if serve_tgts:
+                serve_cfg = dict(cfg)
+                serve_cfg.pop("target_server_ip", None)
+                self._send_config_reliable(serve_tgts, serve_cfg)
+                sent_any = True
+            if sent_any and callable(getattr(self, "_update_sync_badge", None)):
+                self._update_sync_badge("sending")
 
     def _on_audio_profile_selected(self) -> None:
         prof = self.audio_profile_var.get()
@@ -3066,9 +3110,11 @@ class AirSpeakerApp:
             self._party_join_receiver.set_volume_gain(rx_gain)
 
         if sync_os:
-            os_target = min(1.0, max(0.0, gain))
-            self._set_os_volume_async(os_target, muted)
-            self._last_os_vol = os_target
+            vs_active = bool(self._streaming and getattr(self, "use_virtual_speaker_var", None) and self.use_virtual_speaker_var.get())
+            if not vs_active:
+                os_target = min(1.0, max(0.0, gain))
+                self._set_os_volume_async(os_target, muted)
+                self._last_os_vol = os_target
 
         if self._party_joined_active:
             return
@@ -3093,9 +3139,26 @@ class AirSpeakerApp:
         if self._party_join_receiver:
             self._party_join_receiver.set_muted(m)
         if getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get():
-            self._set_os_volume_async(self.volume_gain_var.get(), m)
-            self._last_os_mute = m
+            vs_active = bool(self._streaming and getattr(self, "use_virtual_speaker_var", None) and self.use_virtual_speaker_var.get())
+            if not vs_active:
+                self._set_os_volume_async(self.volume_gain_var.get(), m)
+                self._last_os_mute = m
         self._on_local_setting_changed()
+
+    def _on_config_request(self, msg: dict) -> None:
+        self._ui_queue.put(("config_request", msg))
+
+    def _send_config_request(self, target_ip: str) -> None:
+        clean_ip = (target_ip or "").strip()
+        if not clean_ip or clean_ip in ("0.0.0.0", "127.0.0.1", "255.255.255.255"):
+            return
+        req = {
+            "type": "CONFIG_REQUEST",
+            "app": "AirSpeaker",
+            "device": socket.gethostname(),
+            "target_server_ip": clean_ip,
+        }
+        self._send_config_reliable([clean_ip], req)
 
     def _on_config_sync_received(self, msg: dict) -> None:
         self._ui_queue.put(("config_sync", msg))
@@ -3149,7 +3212,7 @@ class AirSpeakerApp:
                 )
             )
             if self._play_active:
-                if not matches_play:
+                if not (matches_play or matches_serve):
                     return
             elif not (matches_play or matches_serve):
                 return
@@ -3186,6 +3249,7 @@ class AirSpeakerApp:
 
         incoming_sync_id = msg.get("sync_id")
         incoming_session_id = msg.get("session_id")
+        force_sync = bool(msg.get("force_sync", False))
         dev_name = msg.get("device", "")
         is_ios_sender = (
             msg.get("force_pcm") is True
@@ -3204,14 +3268,14 @@ class AirSpeakerApp:
             except (ValueError, TypeError):
                 sess_key = 0
             last_sess_rev = self._last_applied_rev_by_session.get(sess_key, 0)
-            if incoming_rev <= last_sess_rev and not allow_pcm_override:
+            if incoming_rev <= last_sess_rev and not allow_pcm_override and not force_sync:
                 return
             self._last_applied_rev_by_session[sess_key] = incoming_rev
         else:
             if incoming_sync_id is not None:
-                if incoming_rev < self._config_rev and not allow_pcm_override:
+                if incoming_rev < self._config_rev and not allow_pcm_override and not force_sync:
                     return
-            elif incoming_rev <= self._config_rev and not allow_pcm_override:
+            elif incoming_rev <= self._config_rev and not allow_pcm_override and not force_sync:
                 return
 
         if incoming_sync_id is not None:
@@ -3611,11 +3675,11 @@ class AirSpeakerApp:
             self._control_listener.broadcast_announce()
         logger.info("Streaming started (as_party=%s, target=%s:%d)", as_party, target_ip, target_port)
         cfg = self._get_current_config()
-        for tip in self._get_all_target_ips():
-            try:
-                send_control_message(tip, cfg, CONTROL_PORT)
-            except Exception:
-                pass
+        cfg["force_sync"] = True
+        cfg.pop("target_server_ip", None)
+        serve_tgts = self._get_all_target_ips()
+        if serve_tgts:
+            self._send_config_reliable(serve_tgts, cfg)
 
     def _stop_stream(self, from_party: bool = False) -> None:
         if from_party:
@@ -3855,6 +3919,7 @@ class AirSpeakerApp:
         disp_name = name or info.get("name") or info.get("hostname") or clean_ip
         self.play_server_status_var.set(f"✔ Connected: {disp_name} ({clean_ip})")
         self._refresh_play_servers_ui(force_redraw=True)
+        self._send_config_request(clean_ip)
 
     def _clear_play_server_selection(self) -> None:
         prev_ip = self._play_selected_server_ip
@@ -3884,6 +3949,8 @@ class AirSpeakerApp:
             send_control_message(prev_ip, disc_msg, CONTROL_PORT)
             self.root.after(80, lambda ip=prev_ip, m=disc_msg: send_control_message(ip, m, CONTROL_PORT))
         self._refresh_play_servers_ui(force_redraw=True)
+        if not self.ip_var.get().strip() and not self._party_devices:
+            self._update_sync_badge("disconnected")
 
     def _on_connect_manual_play_server(self) -> None:
         raw = (self.play_manual_server_ip_var.get() or "").strip()
@@ -4300,7 +4367,12 @@ class AirSpeakerApp:
                 self._draw_delay_graph(buf_val, tgt_val, est_total, losses)
 
             # Poll Windows Sound Bar / macOS / Linux system volume (every ~250ms on Win, ~500ms on Mac/Linux)
-            if getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get():
+            vs_active_poll = bool(
+                self._streaming
+                and getattr(self, "use_virtual_speaker_var", None)
+                and self.use_virtual_speaker_var.get()
+            )
+            if getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get() and not vs_active_poll:
                 if not hasattr(self, "_last_vol_poll"):
                     self._last_vol_poll = 0.0
                 if not hasattr(self, "_vol_poll_inflight"):
@@ -4440,6 +4512,23 @@ class AirSpeakerApp:
                         self._status_set(f"ERROR: {data}", ERROR_COLOR)
                         if self._streaming:
                             self._stop_streaming()
+                    elif kind == "config_request":
+                        sender_ip = str(data.get("_sender_ip") or "").strip()
+                        targeted_us, targeted_other = self._check_target_server_ownership(data)
+                        if targeted_other or not sender_ip:
+                            continue
+                        if self._party_streaming and not self._normal_streaming:
+                            with self._party_lock:
+                                is_party_peer = sender_ip in self._party_devices
+                            if not is_party_peer:
+                                continue
+                        self._config_rev += 1
+                        if hasattr(self, "sync_rev_label"):
+                            self.sync_rev_label.config(text=f"Sync Rev: {self._config_rev}")
+                        cfg = self._get_current_config()
+                        cfg["force_sync"] = True
+                        cfg.pop("target_server_ip", None)
+                        self._send_config_reliable([sender_ip], cfg)
                     elif kind == "config_sync":
                         sender_ip = data.get("_sender_ip")
                         targeted_us, targeted_other = self._check_target_server_ownership(data)
@@ -4748,15 +4837,18 @@ class AirSpeakerApp:
                                         self._udp_sender.update_target(best_ip, int(self.ip_port_var.get() or AUDIO_PORT))
                                         self._update_combined_status()
                                     if old_ip != best_ip or not old_ip:
-                                        try:
-                                            send_control_message(best_ip, self._get_current_config(), CONTROL_PORT)
-                                        except Exception:
-                                            pass
+                                        cfg_pair = self._get_current_config()
+                                        cfg_pair["force_sync"] = True
+                                        cfg_pair.pop("target_server_ip", None)
+                                        self._send_config_reliable([best_ip], cfg_pair)
 
                                 if self._normal_streaming and is_playing and not was_playing:
                                     if self._manual_ip_override is None and self._udp_sender:
                                         self._udp_sender.update_target(self.ip_var.get().strip(), int(self.ip_port_var.get() or AUDIO_PORT))
-                                    self._send_config_reliable([best_ip], self._get_current_config())
+                                    cfg_pair = self._get_current_config()
+                                    cfg_pair["force_sync"] = True
+                                    cfg_pair.pop("target_server_ip", None)
+                                    self._send_config_reliable([best_ip], cfg_pair)
                                     if self._audio_capture:
                                         threading.Thread(target=self._audio_capture.ensure_alive, daemon=True).start()
 
@@ -4834,7 +4926,10 @@ class AirSpeakerApp:
                                     self._control_listener.set_target_ip(sender_ip)
                                 if self._udp_sender:
                                     self._udp_sender.update_target(sender_ip, int(self.ip_port_var.get() or AUDIO_PORT))
-                                self._send_config_reliable([sender_ip], self._get_current_config())
+                                cfg_pair = self._get_current_config()
+                                cfg_pair["force_sync"] = True
+                                cfg_pair.pop("target_server_ip", None)
+                                self._send_config_reliable([sender_ip], cfg_pair)
                                 cur_ip = sender_ip
                                 self._update_combined_status()
                         if cur_ip:

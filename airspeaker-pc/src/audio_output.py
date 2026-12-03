@@ -1101,8 +1101,8 @@ class AudioReceiver:
                             start_g = 0.65 ** (self._conceal_count - 1)
                             end_g = 0.0 if self._conceal_count >= max_conceal else (0.65 ** self._conceal_count)
                             ramp = np.linspace(start_g, end_g, n_fr, dtype=np.float32)[:, None]
-                            concealed = np.clip(np.rint(src[::-1] * ramp), -32768, 32767).astype("<i2").tobytes()
-                            self._last_valid_frame = concealed
+                            pass_src = src[::-1] if (self._conceal_count % 2 == 1) else src
+                            concealed = np.clip(np.rint(pass_src * ramp), -32768, 32767).astype("<i2").tobytes()
                             self._render_and_write(concealed, ch_cnt)
                         if self._stream is None and self._pacat_proc is None:
                             time.sleep(0.005)

@@ -251,12 +251,15 @@ class MainActivity : AppCompatActivity() {
     private var suppressUnivEqCb = false
     private var currentFrameMs = 5
     private val spinnerProgrammaticTarget = HashMap<Int, Int>()
+    private var suppressSpinnerUntilMs = 0L
     private var isUserDraggingSlider = false
     private var lastLocalSliderReleaseMs = 0L
+    private var lastSyncedPeerName = ""
     private val debouncedSyncRunnable = Runnable { onLocalSettingChanged() }
     private val syncBadgeClearRunnable = Runnable {
-        binding.tvSyncBadge.visibility = View.GONE
-        binding.tvSyncBadge.text = ""
+        val hasConn = !ControlChannel.selectedServerIp.isNullOrBlank() ||
+            !AudioStreamService.internalAudioStreamerInstance?.getTargetIp().isNullOrBlank()
+        updateSyncBadge(if (hasConn) "synced" else "disconnected", lastSyncedPeerName)
     }
     private var userEditedPcIp: String? = null
     private var lastAdvLogTime: Long = 0L
@@ -307,9 +310,40 @@ class MainActivity : AppCompatActivity() {
         onLocalSettingChanged()
     }
 
+    private fun updateSyncBadge(state: String, peerName: String = "") {
+        if (peerName.isNotBlank()) {
+            lastSyncedPeerName = peerName
+        }
+        val cleanPeer = peerName.ifBlank {
+            lastSyncedPeerName.ifBlank { ControlChannel.lastKnownPcName.ifBlank { "PC" } }
+        }
+        handler.removeCallbacks(syncBadgeClearRunnable)
+        binding.tvSyncBadge.visibility = View.VISIBLE
+        when (state) {
+            "synced" -> {
+                binding.tvSyncBadge.text = if (cleanPeer.isNotBlank()) {
+                    "✓ Synced with $cleanPeer (Rev $localRev)"
+                } else {
+                    "✓ Synced (Rev $localRev)"
+                }
+                binding.tvSyncBadge.setTextColor(ContextCompat.getColor(this, R.color.m3_tertiary))
+            }
+            "sending" -> {
+                binding.tvSyncBadge.text = "↑ Syncing..."
+                binding.tvSyncBadge.setTextColor(ContextCompat.getColor(this, R.color.m3_primary))
+                handler.postDelayed(syncBadgeClearRunnable, 900L)
+            }
+            else -> {
+                binding.tvSyncBadge.text = "○ Not synced"
+                binding.tvSyncBadge.setTextColor(ContextCompat.getColor(this, R.color.m3_on_surface_variant))
+            }
+        }
+    }
+
     private fun setBitrateSpinnerProgrammatically(spinner: Spinner, pos: Int) {
         if (spinner.adapter == null) return
         val clamped = pos.coerceIn(0, bitrateValues.size - 1)
+        suppressSpinnerUntilMs = SystemClock.elapsedRealtime() + 250L
         if (spinner.selectedItemPosition != clamped) {
             spinnerProgrammaticTarget[spinner.id] = clamped
             spinner.setSelection(clamped, false)
@@ -950,6 +984,18 @@ class MainActivity : AppCompatActivity() {
                 controlPort = 5005,
                 onConfigSyncReceived = { configJson ->
                     runOnUiThread { applyIncomingConfigSync(configJson) }
+                },
+                onConfigRequestReceived = { senderIp, _ ->
+                    runOnUiThread {
+                        if (isPartyHostBroadcastActive && !ControlChannel.partyPeerIps.contains(senderIp)) {
+                            return@runOnUiThread
+                        }
+                        val reply = buildCurrentConfigJson()
+                        reply.put("force_sync", true)
+                        reply.remove("target_server_ip")
+                        AudioStreamService.markLocalConfigSent(localRev, lastSyncId, reply)
+                        preStreamDiscoveryChannel?.sendConfigSync(reply, targetIp = senderIp)
+                    }
                 }
             ).also {
                 it.start()
@@ -1331,6 +1377,7 @@ class MainActivity : AppCompatActivity() {
             }, 350L)
         }
         lastDiscoveredServersKey = ""
+        updateSyncBadge("disconnected")
         ControlChannel.sendDisconnectNotice(prevServerIp)
         ControlChannel.sendPreStreamBeacon()
         ControlChannel.reconcileServers()
@@ -1419,6 +1466,7 @@ class MainActivity : AppCompatActivity() {
                     userEditedPcIp = server.ip
                     ControlChannel.selectServer(server.ip, manual = true)
                     (AudioStreamService.activeControlChannel ?: preStreamDiscoveryChannel)?.setActivePcIp(server.ip)
+                    (AudioStreamService.activeControlChannel ?: preStreamDiscoveryChannel)?.sendConfigRequest(server.ip)
                     binding.etPcIp.setText(server.ip)
                     binding.etServeTargetIp.setText(server.ip)
                     ControlChannel.sendPreStreamBeacon(server.ip)
@@ -1543,7 +1591,7 @@ class MainActivity : AppCompatActivity() {
             object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                     val expected = spinnerProgrammaticTarget.remove(spinner.id)
-                    if (expected != null && expected == position) return
+                    if (SystemClock.elapsedRealtime() < suppressSpinnerUntilMs || (expected != null && expected == position)) return
                     if (suppressSync || isPartyJoinedActive) return
                     suppressSync = true
                     try {
@@ -1581,10 +1629,13 @@ class MainActivity : AppCompatActivity() {
         val sliderTouchListener = object : com.google.android.material.slider.Slider.OnSliderTouchListener {
             override fun onStartTrackingTouch(slider: com.google.android.material.slider.Slider) {
                 isUserDraggingSlider = true
+                AudioStreamService.isUiDraggingSlider = true
             }
             override fun onStopTrackingTouch(slider: com.google.android.material.slider.Slider) {
                 isUserDraggingSlider = false
                 lastLocalSliderReleaseMs = SystemClock.elapsedRealtime()
+                AudioStreamService.isUiDraggingSlider = false
+                AudioStreamService.lastUiSliderReleaseMs = lastLocalSliderReleaseMs
                 flushDebouncedConfigSync()
             }
         }
@@ -1803,10 +1854,13 @@ class MainActivity : AppCompatActivity() {
         binding.sliderGain.addOnSliderTouchListener(object : com.google.android.material.slider.Slider.OnSliderTouchListener {
             override fun onStartTrackingTouch(slider: com.google.android.material.slider.Slider) {
                 isUserDraggingSlider = true
+                AudioStreamService.isUiDraggingSlider = true
             }
             override fun onStopTrackingTouch(slider: com.google.android.material.slider.Slider) {
                 isUserDraggingSlider = false
                 lastLocalSliderReleaseMs = SystemClock.elapsedRealtime()
+                AudioStreamService.isUiDraggingSlider = false
+                AudioStreamService.lastUiSliderReleaseMs = lastLocalSliderReleaseMs
                 if (!isPartyJoinedActive) {
                     flushDebouncedConfigSync()
                 }
@@ -2162,6 +2216,7 @@ class MainActivity : AppCompatActivity() {
                 binding.btnTogglePartyJoin.text = "Leave Party"
                 binding.tvPartyJoinStatus.text = "PARTY JOINER: Connected to $joinedHostIp:$joinedHostPort • Playing in sync"
 
+                (AudioStreamService.activeControlChannel ?: preStreamDiscoveryChannel)?.sendConfigRequest(joinedHostIp)
                 lastServiceStartTimeMs = SystemClock.elapsedRealtime()
                 stopPreStreamDiscovery()
                 applyEffectiveEqualizerState()
@@ -2322,6 +2377,7 @@ class MainActivity : AppCompatActivity() {
                 AudioNative.safeSetPartyRelay(false)
                 ControlChannel.isHostingOrExtendingParty = false
                 ControlChannel.isExtendingParty = false
+                (AudioStreamService.activeControlChannel ?: preStreamDiscoveryChannel)?.sendConfigRequest(lockedIp)
                 lastServiceStartTimeMs = SystemClock.elapsedRealtime()
                 stopPreStreamDiscovery()
                 applyEffectiveEqualizerState()
@@ -2427,6 +2483,7 @@ class MainActivity : AppCompatActivity() {
                 userEditedPcIp = manualIp
                 ControlChannel.selectServer(manualIp, manual = true)
                 ch?.setActivePcIp(manualIp)
+                ch?.sendConfigRequest(manualIp)
                 AudioStreamService.internalAudioStreamerInstance?.updateTargetIp(manualIp)
                 AudioStreamService.internalAudioStreamerInstance?.updateTargetPort(pcPort)
                 binding.etPcIp.clearFocus()
@@ -2460,6 +2517,8 @@ class MainActivity : AppCompatActivity() {
 
         val shaStr = if (BuildConfig.BUILD_SHA != "dev") " (${BuildConfig.BUILD_SHA})" else ""
         binding.tvAppVersion.text = "AirSpeaker v${BuildConfig.VERSION_NAME}$shaStr"
+        updateSyncBadge("disconnected")
+        AudioStreamService.recordPreStreamSync(localRev, null, localSessionId, buildCurrentConfigJson(bumpRev = false))
         binding.btnCheckForUpdates.setOnClickListener {
             performUpdateCheck(isManual = true)
         }
@@ -2605,17 +2664,19 @@ class MainActivity : AppCompatActivity() {
     // Settings Synchronization (Two-Way)
     // ------------------------------------------------------------------
 
-    private fun buildCurrentConfigJson(): JSONObject {
-        localRev++
-        val syncId = ((System.currentTimeMillis() xor (localRev.toLong() shl 12) xor localSessionId.toLong()) and 0x7FFFFFFFL).toInt()
-        lastSyncId = syncId
+    private fun buildCurrentConfigJson(bumpRev: Boolean = true): JSONObject {
+        if (bumpRev) {
+            localRev++
+            val syncId = ((System.currentTimeMillis() xor (localRev.toLong() shl 12) xor localSessionId.toLong()) and 0x7FFFFFFFL).toInt()
+            lastSyncId = syncId
+        }
         binding.tvSyncRev.text = "Sync Rev: $localRev"
         val isHost = isPartyHostBroadcastActive
         return JSONObject().apply {
             put("type", "CONFIG_SYNC")
             put("session_id", localSessionId)
             put("rev", localRev)
-            put("sync_id", syncId)
+            put("sync_id", lastSyncId)
             put("direction", if (AudioStreamService.isServing) "PHONE_TO_PC" else "PC_TO_PHONE")
             put("pc_source", "SYSTEM_AUDIO")
             put("phone_source", "INTERNAL_AUDIO")
@@ -2753,11 +2814,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }, "FallbackConfigSyncSender").start()
         }
+        if (targets.isNotEmpty()) {
+            updateSyncBadge("sending")
+        }
     }
 
     private fun applyIncomingConfigSync(json: JSONObject, fromCache: Boolean = false) {
         val senderIp = json.optString("_sender_ip", "")
-        if (!fromCache) {
+        val validatedByService = json.optBoolean("_validated_by_service", false)
+        val forceSync = json.optBoolean("force_sync", false)
+        if (!fromCache && !validatedByService) {
             // Party Host ignores joiner CONFIG_SYNC overrides
             if (isPartyHostBroadcastActive) {
                 if (ControlChannel.partyPeerIps.contains(senderIp) || json.optBoolean("party_join", false) || !json.optBoolean("is_party_host", false)) {
@@ -2788,21 +2854,31 @@ class MainActivity : AppCompatActivity() {
         val incomingSessionId = if (json.has("session_id")) json.getInt("session_id") else null
 
         if (!fromCache) {
-            if (incomingSyncId != null && seenSyncIds.contains(incomingSyncId)) {
-                return
-            }
-            if (incomingSessionId != null) {
+            if (!validatedByService) {
+                if (incomingSyncId != null && seenSyncIds.contains(incomingSyncId)) {
+                    return
+                }
+                if (incomingSessionId != null) {
+                    val lastSessRev = lastAppliedRevBySession[incomingSessionId] ?: 0
+                    if (incomingRev <= lastSessRev && !forceSync) return
+                    lastAppliedRevBySession[incomingSessionId] = incomingRev
+                } else if (incomingSyncId != null) {
+                    if (incomingRev < localRev && !forceSync) return
+                } else if (incomingRev <= localRev && !forceSync) {
+                    return
+                }
+                AudioStreamService.recordPreStreamSync(incomingRev, incomingSyncId, incomingSessionId, json)
+            } else if (incomingSessionId != null) {
                 val lastSessRev = lastAppliedRevBySession[incomingSessionId] ?: 0
-                if (incomingRev <= lastSessRev) return
-                lastAppliedRevBySession[incomingSessionId] = incomingRev
-            } else if (incomingSyncId != null) {
-                if (incomingRev < localRev) return
-            } else if (incomingRev <= localRev) {
-                return
+                if (incomingRev > lastSessRev || forceSync) {
+                    lastAppliedRevBySession[incomingSessionId] = incomingRev
+                }
             }
             if (incomingSyncId != null) {
-                if (seenSyncIds.size >= 32) seenSyncIds.removeFirst()
-                seenSyncIds.addLast(incomingSyncId)
+                if (!seenSyncIds.contains(incomingSyncId)) {
+                    if (seenSyncIds.size >= 32) seenSyncIds.removeFirst()
+                    seenSyncIds.addLast(incomingSyncId)
+                }
                 lastSyncId = incomingSyncId
             }
         }
@@ -2858,6 +2934,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (json.has("auto_buffer")) {
                     AudioNative.safeSetAutoMode(json.getBoolean("auto_buffer"))
+                } else if (json.has("buffer_mode")) {
+                    AudioNative.safeSetAutoMode(json.getString("buffer_mode") == "AUTO")
                 }
                 if (syncedMode != null || syncedBufMs != null) {
                     persistBufferPrefs(syncedMode, syncedBufMs)
@@ -2907,22 +2985,12 @@ class MainActivity : AppCompatActivity() {
             updateExpectedDelayUI()
             updatePartyJoinHostSettingsCard()
 
-            if (json.has("direction") && !isPartyJoinedActive) {
-                val dir = json.getString("direction")
-                if (dir == "PHONE_TO_PC" && !AudioStreamService.isServing) {
-                    selectTab(1)
-                }
-            }
-
             if (json.has("pc_streaming")) {
                 pcStreamingHintActive = json.optBoolean("pc_streaming", false)
             }
             if (!fromCache) {
                 val srcName = json.optString("pc_name", "").ifBlank { json.optString("device", "") }
-                binding.tvSyncBadge.text = if (srcName.isNotBlank()) "✓ Synced from $srcName" else "✓ Synced"
-                binding.tvSyncBadge.visibility = View.VISIBLE
-                handler.removeCallbacks(syncBadgeClearRunnable)
-                handler.postDelayed(syncBadgeClearRunnable, 2200L)
+                updateSyncBadge("synced", srcName)
             }
         } finally {
             suppressSync = false

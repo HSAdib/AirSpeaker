@@ -80,6 +80,9 @@ class AudioStreamService : Service() {
         @Volatile var isUserMuted: Boolean = false
             private set
 
+        @Volatile var isUiDraggingSlider: Boolean = false
+        @Volatile var lastUiSliderReleaseMs: Long = 0L
+
         fun setUserVolumeGain(gain: Float) {
             val clamped = gain.coerceIn(0f, 2f)
             instance?.savedVolumeGain = clamped
@@ -135,6 +138,22 @@ class AudioStreamService : Service() {
             if (json != null) {
                 cacheMergedConfig(json)
             }
+        }
+
+        @Synchronized
+        fun recordPreStreamSync(rev: Int, syncId: Int?, sessionId: Int?, json: JSONObject) {
+            if (syncId != null && !seenServiceSyncIds.contains(syncId)) {
+                if (seenServiceSyncIds.size >= 32) seenServiceSyncIds.removeFirst()
+                seenServiceSyncIds.addLast(syncId)
+            }
+            if (sessionId != null) {
+                val prev = lastServiceRevBySession[sessionId] ?: 0
+                if (rev > prev || json.optBoolean("force_sync", false)) {
+                    lastServiceRevBySession[sessionId] = rev
+                }
+            }
+            lastServiceConfigRev = maxOf(lastServiceConfigRev, rev)
+            cacheMergedConfig(json)
         }
     }
 
@@ -256,7 +275,7 @@ class AudioStreamService : Service() {
             return null
         }
         if (!btActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try { track.bufferSizeInFrames = framesPerBlock * 2 } catch (_: Exception) {}
+            try { track.bufferSizeInFrames = framesPerBlock * 3 } catch (_: Exception) {}
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             track.addOnRoutingChangedListener({ router ->
@@ -286,14 +305,16 @@ class AudioStreamService : Service() {
                 var framesPerBlock = if (currentBt) 480 else 240
 
                 val primePlayingTrackFifo: (AudioTrack, Boolean, Int) -> Unit = { targetTrack, isBt, blockFrames ->
-                    if (isBt) {
-                        val primeShorts = ShortArray(blockFrames * 2)
-                        val primeBlocks = ((targetTrack.bufferSizeInFrames + blockFrames - 1) / blockFrames).coerceIn(4, 32)
-                        for (p in 0 until primeBlocks) {
-                            if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
-                            val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
-                            if (w <= 0) break
-                        }
+                    val primeShorts = ShortArray(blockFrames * 2)
+                    val primeBlocks = if (isBt) {
+                        ((targetTrack.bufferSizeInFrames + blockFrames - 1) / blockFrames).coerceIn(4, 32)
+                    } else {
+                        1
+                    }
+                    for (p in 0 until primeBlocks) {
+                        if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
+                        val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
+                        if (w <= 0) break
                     }
                 }
 
@@ -1003,10 +1024,36 @@ class AudioStreamService : Service() {
                 audioPort = ControlChannel.configuredAudioPort,
                 controlPort = 5005,
                 onConfigSyncReceived = { configJson -> handleConfigSync(configJson) },
-                onPartyKicked = { reason -> handlePartyKicked(reason) }
+                onPartyKicked = { reason -> handlePartyKicked(reason) },
+                onConfigRequestReceived = { senderIp, reqJson -> handleConfigRequest(senderIp, reqJson) }
             )
             activeControlChannel?.start()
         }
+    }
+
+    private fun handleConfigRequest(senderIp: String, reqJson: JSONObject) {
+        if (ControlChannel.isHostingOrExtendingParty && !ControlChannel.isExtendingParty &&
+            !ControlChannel.partyPeerIps.contains(senderIp)) {
+            return
+        }
+        val reply: JSONObject
+        synchronized(AudioStreamService::class.java) {
+            val rev = ++lastServiceConfigRev
+            val syncId = ((System.currentTimeMillis() xor (rev.toLong() shl 12) xor 0x414952L) and 0x7FFFFFFFL).toInt()
+            reply = latestMergedConfig?.let { JSONObject(it.toString()) } ?: JSONObject()
+            reply.put("type", "CONFIG_SYNC")
+            reply.put("rev", rev)
+            reply.put("sync_id", syncId)
+            reply.put("force_sync", true)
+            reply.put("device", ControlChannel.getPhoneModelName())
+            reply.put("direction", if (isServing && isStreaming) "FULL_DUPLEX" else if (isServing) "PHONE_TO_PC" else "PC_TO_PHONE")
+            reply.put("muted", userMuted)
+            reply.put("volume_gain", savedVolumeGain.toDouble())
+            reply.put("custom_buffer_ms", AudioNative.safeGetTargetBufferMs().toDouble())
+            reply.remove("target_server_ip")
+            markLocalConfigSent(rev, syncId, reply)
+        }
+        activeControlChannel?.sendConfigSync(reply, targetIp = senderIp)
     }
 
     private fun handlePartyKicked(reason: String) {
@@ -1060,16 +1107,17 @@ class AudioStreamService : Service() {
             val incomingRev = json.optInt("rev", 0)
             val incomingSyncId = if (json.has("sync_id")) json.getInt("sync_id") else null
             val incomingSessionId = if (json.has("session_id")) json.getInt("session_id") else null
+            val forceSync = json.optBoolean("force_sync", false)
 
             synchronized(AudioStreamService::class.java) {
                 if (incomingSyncId != null && seenServiceSyncIds.contains(incomingSyncId)) return
                 if (incomingSessionId != null) {
                     val lastSessRev = lastServiceRevBySession[incomingSessionId] ?: 0
-                    if (incomingRev <= lastSessRev) return
+                    if (incomingRev <= lastSessRev && !forceSync) return
                     lastServiceRevBySession[incomingSessionId] = incomingRev
                 } else if (incomingSyncId != null) {
-                    if (incomingRev < lastServiceConfigRev) return
-                } else if (incomingRev <= lastServiceConfigRev) {
+                    if (incomingRev < lastServiceConfigRev && !forceSync) return
+                } else if (incomingRev <= lastServiceConfigRev && !forceSync) {
                     return
                 }
                 if (incomingSyncId != null) {
@@ -1080,40 +1128,52 @@ class AudioStreamService : Service() {
                 cacheMergedConfig(json)
             }
 
+            json.put("_validated_by_service", true)
             sendBroadcast(
                 Intent(ACTION_CONFIG_SYNC_RECEIVED)
                     .setPackage(packageName)
                     .putExtra(EXTRA_CONFIG_JSON, json.toString())
             )
 
-            if (json.has("buffer_mode") && !json.has("custom_buffer_ms")) {
-                when (json.getString("buffer_mode")) {
-                    "LOW" -> AudioNative.safeSetTargetBufferMs(20f)
-                    "MEDIUM" -> AudioNative.safeSetTargetBufferMs(40f)
-                    "HIGH" -> AudioNative.safeSetTargetBufferMs(80f)
-                }
-            }
-            if (json.has("custom_buffer_ms")) {
-                AudioNative.safeSetTargetBufferMs(json.getDouble("custom_buffer_ms").toFloat())
-            }
-            if (json.has("auto_buffer")) {
-                AudioNative.safeSetAutoMode(json.getBoolean("auto_buffer"))
-            }
-            // Party Joiners keep their own local volume & mute independent from the Host
-            if (!(ControlChannel.isPartyJoinerActive && isHostSync)) {
-                if (json.has("volume_gain")) {
-                    savedVolumeGain = json.getDouble("volume_gain").toFloat().coerceIn(0f, 2f)
-                    AudioNative.safeSetVolumeGain(savedVolumeGain)
-                }
-                if (json.has("muted")) {
-                    userMuted = json.getBoolean("muted")
-                    isUserMuted = userMuted
-                    if (!userMuted) {
-                        pausedByHeadset = false
-                        pausedByFocus = false
+            val sliderProtected = !ControlChannel.isPartyJoinerActive &&
+                (isUiDraggingSlider || (SystemClock.elapsedRealtime() - lastUiSliderReleaseMs) < 350L)
+
+            if (!sliderProtected) {
+                if (json.has("buffer_mode")) {
+                    val bMode = json.getString("buffer_mode")
+                    if (!json.has("custom_buffer_ms")) {
+                        when (bMode) {
+                            "LOW" -> AudioNative.safeSetTargetBufferMs(20f)
+                            "MEDIUM" -> AudioNative.safeSetTargetBufferMs(40f)
+                            "HIGH" -> AudioNative.safeSetTargetBufferMs(80f)
+                        }
+                    }
+                    if (!json.has("auto_buffer")) {
+                        AudioNative.safeSetAutoMode(bMode == "AUTO")
                     }
                 }
-                applyEffectiveMuteAndGain()
+                if (json.has("custom_buffer_ms")) {
+                    AudioNative.safeSetTargetBufferMs(json.getDouble("custom_buffer_ms").toFloat())
+                }
+                if (json.has("auto_buffer")) {
+                    AudioNative.safeSetAutoMode(json.getBoolean("auto_buffer"))
+                }
+                // Party Joiners keep their own local volume & mute independent from the Host
+                if (!(ControlChannel.isPartyJoinerActive && isHostSync)) {
+                    if (json.has("volume_gain")) {
+                        savedVolumeGain = json.getDouble("volume_gain").toFloat().coerceIn(0f, 2f)
+                        AudioNative.safeSetVolumeGain(savedVolumeGain)
+                    }
+                    if (json.has("muted")) {
+                        userMuted = json.getBoolean("muted")
+                        isUserMuted = userMuted
+                        if (!userMuted) {
+                            pausedByHeadset = false
+                            pausedByFocus = false
+                        }
+                    }
+                    applyEffectiveMuteAndGain()
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error applying CONFIG_SYNC in service", e)

@@ -503,11 +503,11 @@
                     android:id="@+id/tvSyncBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text=""
-                    android:textColor="@color/m3_tertiary"
+                    android:text="○ Not synced"
+                    android:textColor="@color/m3_on_surface_variant"
                     android:textSize="11sp"
                     android:fontFamily="sans-serif-medium"
-                    android:visibility="gone" />
+                    android:visibility="visible" />
             </LinearLayout>
 
             <RadioGroup
@@ -1983,7 +1983,7 @@
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AirSpeaker v1.6.1"
+                    android:text="AirSpeaker v1.6.5"
                     android:textColor="@color/m3_on_surface"
                     android:textSize="14sp"
                     android:textStyle="bold"

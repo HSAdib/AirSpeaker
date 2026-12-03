@@ -515,6 +515,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             connectedServerIp = v
             broadcastBeacon()
             sendConfigSync(forcePcm: true, targetIp: v)
+            sendConfigRequest(targetIp: v)
         } else {
             atomicAllowedSenderIps = []
         }
@@ -2375,6 +2376,12 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 }
             }
 
+        case "CONFIG_REQUEST":
+            let targetServerIp = (payload["target_server_ip"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if targetServerIp.isEmpty || AirSpeakerEngine.getLocalIpv4Addresses().contains(targetServerIp) {
+                sendConfigSync(forcePcm: isInternalAudioServing, targetIp: senderIp, forceSync: true)
+            }
+
         case "CONFIG_SYNC":
             let targetServerIp = (payload["target_server_ip"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !targetServerIp.isEmpty && !AirSpeakerEngine.getLocalIpv4Addresses().contains(targetServerIp) {
@@ -2409,17 +2416,18 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             let inSyncId = (payload["sync_id"] as? NSNumber)?.intValue
             let inSessionId = (payload["session_id"] as? NSNumber)?.intValue
             let inRev = (payload["rev"] as? NSNumber)?.intValue ?? 0
+            let forceSync = payload["force_sync"] as? Bool ?? false
 
             if let sid = inSyncId, seenSyncIds.contains(sid) {
                 return
             }
             if let sessId = inSessionId {
                 let lastSessRev = lastAppliedRevBySession[sessId] ?? 0
-                if inRev <= lastSessRev { return }
+                if inRev <= lastSessRev && !forceSync { return }
                 lastAppliedRevBySession[sessId] = inRev
             } else if let _ = inSyncId {
-                if inRev < localRev { return }
-            } else if inRev <= localRev {
+                if inRev < localRev && !forceSync { return }
+            } else if inRev <= localRev && !forceSync {
                 return
             }
             if let sid = inSyncId {
@@ -2487,7 +2495,22 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         }
     }
 
-    public func sendConfigSync(forcePcm: Bool = false, targetIp: String? = nil) {
+    public func sendConfigRequest(targetIp: String) {
+        let clean = targetIp.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean != "0.0.0.0", clean != "127.0.0.1", clean != "255.255.255.255" else { return }
+        let req: [String: Any] = [
+            "type": "CONFIG_REQUEST",
+            "app": "AirSpeaker",
+            "device": deviceName,
+            "target_server_ip": clean
+        ]
+        sendControlMessage(req, toIp: clean)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            self?.sendControlMessage(req, toIp: clean)
+        }
+    }
+
+    public func sendConfigSync(forcePcm: Bool = false, targetIp: String? = nil, forceSync: Bool = false) {
         // Party Joiners cannot override Host bitrate, buffer size, or target delay
         if isPartyJoined && !forcePcm {
             return
@@ -2527,7 +2550,10 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             "exclusive_audio_mode": exclusiveAudioMode,
             "stop_on_headset_disconnect": stopOnHeadsetDisconnect
         ]
-        if !isHost && !isPartyJoined && !isInternalAudioServing, let sel = selectedServerIp, !sel.isEmpty {
+        if forceSync {
+            cfg["force_sync"] = true
+        }
+        if !forceSync && !isHost && !isPartyJoined && !isInternalAudioServing, let sel = selectedServerIp, !sel.isEmpty {
             cfg["target_server_ip"] = sel
         }
 
@@ -3148,7 +3174,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.6.1"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.6.5"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

@@ -200,6 +200,11 @@ private:
 
     std::chrono::steady_clock::time_point mLastUnderrunAdaptTime;
     std::chrono::steady_clock::time_point mLastDecayAdaptTime;
+    int64_t mLastRingUnderrunMs{0};
+    int mRecentUnderrunCount{0};
+    int64_t mLowBufferSinceMs{0};
+    int16_t mLastConcealedL{0};
+    int16_t mLastConcealedR{0};
 
     // Audio callback consumer-only de-click state (readAudio / reset only)
     int16_t mLastReadSampleL{0};

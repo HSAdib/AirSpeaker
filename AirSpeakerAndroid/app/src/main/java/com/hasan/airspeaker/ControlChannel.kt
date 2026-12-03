@@ -25,7 +25,8 @@ class ControlChannel(
     @Volatile var audioPort: Int = configuredAudioPort,
     private val controlPort: Int = 5005,
     @Volatile var onConfigSyncReceived: ((JSONObject) -> Unit)? = null,
-    @Volatile var onPartyKicked: ((String) -> Unit)? = null
+    @Volatile var onPartyKicked: ((String) -> Unit)? = null,
+    @Volatile var onConfigRequestReceived: ((String, JSONObject) -> Unit)? = null
 ) {
     private val TAG = "ControlChannel"
     @Volatile
@@ -183,6 +184,35 @@ class ControlChannel(
                 sock.close()
             } catch (e: Exception) {
                 Log.w(TAG, "Error sending CONFIG_SYNC", e)
+            }
+        }
+    }
+
+    fun sendConfigRequest(targetIp: String) {
+        val cleanIp = targetIp.trim()
+        if (cleanIp.isEmpty() || cleanIp == "0.0.0.0" || cleanIp == "127.0.0.1" || cleanIp == "255.255.255.255" || isOwnLocalIp(cleanIp)) {
+            return
+        }
+        val req = JSONObject().apply {
+            put("type", "CONFIG_REQUEST")
+            put("app", "AirSpeaker")
+            put("device", getPhoneModelName())
+            put("target_server_ip", cleanIp)
+        }
+        thread(name = "ConfigRequestSender", isDaemon = true) {
+            try {
+                val data = req.toString().toByteArray(Charsets.UTF_8)
+                val sock = DatagramSocket()
+                val addr = InetAddress.getByName(cleanIp)
+                for (attempt in 0..1) {
+                    if (attempt == 1) Thread.sleep(80)
+                    try {
+                        sock.send(DatagramPacket(data, data.size, addr, controlPort))
+                    } catch (_: Exception) {}
+                }
+                sock.close()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error sending CONFIG_REQUEST", e)
             }
         }
     }
@@ -399,6 +429,12 @@ class ControlChannel(
                             }
                             json.put("_sender_ip", senderIp)
                             onConfigSyncReceived?.invoke(json)
+                        } else if (msgType == "CONFIG_REQUEST") {
+                            val targetSrvIp = json.optString("target_server_ip", "").trim()
+                            if (targetSrvIp.isEmpty() || isOwnLocalIp(targetSrvIp)) {
+                                json.put("_sender_ip", senderIp)
+                                onConfigRequestReceived?.invoke(senderIp, json)
+                            }
                         } else if (msgType == "PARTY_KICK") {
                             val targetIp = json.optString("target_ip", "").trim()
                             if (targetIp.isEmpty() || isOwnLocalIp(targetIp)) {

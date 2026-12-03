@@ -803,12 +803,14 @@ class ControlListener:
         on_party_kick: Optional[Callable[[dict], None]] = None,
         bind_port: int = CONTROL_PORT,
         port: Optional[int] = None,
+        on_config_request: Optional[Callable[[dict], None]] = None,
     ):
         self._on_beacon = on_beacon
         self._on_stats = on_stats
         self._on_config_sync = on_config_sync
         self._on_pc_announce = on_pc_announce
         self._on_party_kick = on_party_kick
+        self._on_config_request = on_config_request
         self._bind_port = port if port is not None else bind_port
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
@@ -1060,6 +1062,8 @@ class ControlListener:
                         self._on_stats(msg)
                     elif msg_type == "CONFIG_SYNC" and self._on_config_sync:
                         self._on_config_sync(msg)
+                    elif msg_type == "CONFIG_REQUEST" and self._on_config_request:
+                        self._on_config_request(msg)
                     elif msg_type == "PARTY_KICK" and self._on_party_kick:
                         self._on_party_kick(msg)
                     elif msg_type == "PC_ANNOUNCE":
