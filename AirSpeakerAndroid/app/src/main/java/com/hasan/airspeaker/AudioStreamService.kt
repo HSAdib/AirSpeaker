@@ -1035,9 +1035,9 @@ class AudioStreamService : Service() {
             }
             val targetedUs = targetSrvIp.isNotEmpty() && ControlChannel.isOwnLocalIp(targetSrvIp)
             if (!ControlChannel.isPartyJoinerActive) {
-                val lockedIp = ControlChannel.selectedServerIp
-                val matchesPlay = !lockedIp.isNullOrBlank() && senderIp.isNotEmpty() && senderIp == lockedIp
-                val matchesServe = isServing && targetedUs
+                val matchesPlay = ControlChannel.matchesSelectedServer(senderIp)
+                val matchesServe = isServing &&
+                    (targetedUs || senderIp == internalAudioStreamerInstance?.getTargetIp())
                 if (!matchesPlay && !matchesServe) {
                     return
                 }
@@ -1086,6 +1086,13 @@ class AudioStreamService : Service() {
                     .putExtra(EXTRA_CONFIG_JSON, json.toString())
             )
 
+            if (json.has("buffer_mode") && !json.has("custom_buffer_ms")) {
+                when (json.getString("buffer_mode")) {
+                    "LOW" -> AudioNative.safeSetTargetBufferMs(20f)
+                    "MEDIUM" -> AudioNative.safeSetTargetBufferMs(40f)
+                    "HIGH" -> AudioNative.safeSetTargetBufferMs(80f)
+                }
+            }
             if (json.has("custom_buffer_ms")) {
                 AudioNative.safeSetTargetBufferMs(json.getDouble("custom_buffer_ms").toFloat())
             }

@@ -254,6 +254,10 @@ class MainActivity : AppCompatActivity() {
     private var isUserDraggingSlider = false
     private var lastLocalSliderReleaseMs = 0L
     private val debouncedSyncRunnable = Runnable { onLocalSettingChanged() }
+    private val syncBadgeClearRunnable = Runnable {
+        binding.tvSyncBadge.visibility = View.GONE
+        binding.tvSyncBadge.text = ""
+    }
     private var userEditedPcIp: String? = null
     private var lastAdvLogTime: Long = 0L
     private var pcStreamingHintActive = false
@@ -278,7 +282,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val totalMs = captureMs + frameMs + codecNetMs + bufMs + hwMs
-        return Pair(totalMs, "Expected Delay: ~$totalMs ms ($qualityNote, ${frameMs}ms frame + ${bufMs}ms buf)")
+        val btNote = if (AudioStreamService.isBluetoothRouteActive) " • BT Safe Buffer" else ""
+        return Pair(totalMs, "Expected Delay: ~$totalMs ms ($qualityNote, ${frameMs}ms frame + ${bufMs}ms buf)$btNote")
     }
 
     private fun updateCodecBitrateUiState(isOpus: Boolean) {
@@ -430,7 +435,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun quantizeGain(value: Float): Float {
         val safe = if (value.isFinite()) value else 1.0f
-        return safe.coerceIn(0f, 2.0f)
+        val clamped = safe.coerceIn(0f, 2.0f)
+        return (kotlin.math.round(clamped / 0.02f) * 0.02f).coerceIn(0f, 2.0f)
     }
 
     companion object {
@@ -1115,6 +1121,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacks(debouncedSyncRunnable)
+        handler.removeCallbacks(syncBadgeClearRunnable)
         ControlChannel.onPartyHostDiscovered = null
         ControlChannel.onPartyPeerJoined = null
         ControlChannel.onPartyKicked = null
@@ -1597,7 +1605,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 updateExpectedDelayUI()
                 updatePartyJoinHostSettingsCard()
-                scheduleDebouncedConfigSync(80L)
+                scheduleDebouncedConfigSync(50L)
             }
         }
         listOf(binding.sliderTargetBuffer, binding.sliderServeTargetBuffer, binding.sliderPartyHostTargetBuffer, binding.sliderSettingsTargetBuffer).forEach { sl ->
@@ -1781,14 +1789,14 @@ class MainActivity : AppCompatActivity() {
         // Gain slider & Mute
         try {
             binding.sliderGain.value = quantizeGain(AudioNative.safeGetVolumeGain())
-            binding.tvGainValue.text = "${(binding.sliderGain.value * 100).toInt()}%"
+            binding.tvGainValue.text = "${kotlin.math.round(binding.sliderGain.value * 100f).toInt()}%"
         } catch (_: Exception) {}
         binding.sliderGain.addOnChangeListener { _, value, fromUser ->
             if (fromUser && !suppressSync) {
                 AudioStreamService.setUserVolumeGain(value)
-                binding.tvGainValue.text = "${(value * 100).toInt()}%"
+                binding.tvGainValue.text = "${kotlin.math.round(value * 100f).toInt()}%"
                 if (!isPartyJoinedActive) {
-                    scheduleDebouncedConfigSync(80L)
+                    scheduleDebouncedConfigSync(50L)
                 }
             }
         }
@@ -2602,7 +2610,7 @@ class MainActivity : AppCompatActivity() {
         val syncId = ((System.currentTimeMillis() xor (localRev.toLong() shl 12) xor localSessionId.toLong()) and 0x7FFFFFFFL).toInt()
         lastSyncId = syncId
         binding.tvSyncRev.text = "Sync Rev: $localRev"
-        val isHost = isPartyHostBroadcastActive || (partyModeScreen == "HOST")
+        val isHost = isPartyHostBroadcastActive
         return JSONObject().apply {
             put("type", "CONFIG_SYNC")
             put("session_id", localSessionId)
@@ -2686,33 +2694,64 @@ class MainActivity : AppCompatActivity() {
         val lowLatency = binding.rbEngineOboe.isChecked && !binding.switchAudioFx.isChecked
         AudioNative.safeSetLowLatencyMode(lowLatency)
 
-        val isHost = isPartyHostBroadcastActive || (partyModeScreen == "HOST")
+        val isHost = isPartyHostBroadcastActive
         val extraPeers = if (isHost) ControlChannel.partyPeerIps.toList() else emptyList()
-        val destIp = userEditedPcIp ?: binding.etPcIp.text.toString().trim().ifEmpty { null }
+        val serveTargetIp = AudioStreamService.internalAudioStreamerInstance?.getTargetIp()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && it != "0.0.0.0" && it != "255.255.255.255" && !ControlChannel.isOwnLocalIp(it) }
+            ?: binding.etServeTargetIp.text?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() && it != "0.0.0.0" && it != "255.255.255.255" && !ControlChannel.isOwnLocalIp(it) }
+        val playTargetIp = ControlChannel.selectedServerIp
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !ControlChannel.isOwnLocalIp(it) }
+            ?: userEditedPcIp?.trim()?.takeIf { it.isNotBlank() && !ControlChannel.isOwnLocalIp(it) }
+            ?: binding.etPcIp.text?.toString()?.trim()?.takeIf { it.isNotBlank() && !ControlChannel.isOwnLocalIp(it) }
+            ?: AudioStreamService.activeControlChannel?.getActivePcIp()?.trim()?.takeIf { it.isNotBlank() && !ControlChannel.isOwnLocalIp(it) }
+            ?: AudioNative.nativeGetSenderIp()?.trim()?.takeIf { it.isNotBlank() && !ControlChannel.isOwnLocalIp(it) }
+
+        val targets = if (isHost) {
+            extraPeers.distinct()
+        } else {
+            val dests = mutableListOf<String>()
+            if ((AudioStreamService.isStreaming || !AudioStreamService.isServing) && !playTargetIp.isNullOrBlank()) {
+                dests.add(playTargetIp)
+            }
+            if (AudioStreamService.isServing && !serveTargetIp.isNullOrBlank() && !dests.contains(serveTargetIp)) {
+                dests.add(serveTargetIp)
+            }
+            dests
+        }
+
         val ch = AudioStreamService.activeControlChannel ?: preStreamDiscoveryChannel
         if (ch != null) {
-            ch.sendConfigSync(json, destIp, extraPeers)
-        } else {
-            val targets = (listOfNotNull(destIp) + extraPeers).distinct()
-            if (targets.isNotEmpty()) {
-                val payload = json.toString().toByteArray(Charsets.UTF_8)
-                Thread({
-                    try {
-                        java.net.DatagramSocket().use { sock ->
-                            for (attempt in 0..1) {
-                                if (attempt == 1) Thread.sleep(80)
-                                for (t in targets) {
-                                    try {
-                                        sock.send(java.net.DatagramPacket(payload, payload.size, java.net.InetAddress.getByName(t), 5005))
-                                    } catch (_: Exception) {}
-                                }
+            if (isHost) {
+                ch.sendConfigSync(json, targetIp = null, extraTargets = targets)
+            } else if (targets.size <= 1) {
+                ch.sendConfigSync(json, targetIp = targets.firstOrNull(), extraTargets = emptyList())
+            } else {
+                ch.sendConfigSync(json, targetIp = targets.first(), extraTargets = targets.drop(1))
+            }
+        } else if (targets.isNotEmpty()) {
+            if (!isHost && !AudioStreamService.isServing && !playTargetIp.isNullOrBlank()) {
+                json.put("target_server_ip", playTargetIp)
+            }
+            val payload = json.toString().toByteArray(Charsets.UTF_8)
+            Thread({
+                try {
+                    java.net.DatagramSocket().use { sock ->
+                        for (attempt in 0..1) {
+                            if (attempt == 1) Thread.sleep(80)
+                            for (t in targets) {
+                                try {
+                                    sock.send(java.net.DatagramPacket(payload, payload.size, java.net.InetAddress.getByName(t), 5005))
+                                } catch (_: Exception) {}
                             }
                         }
-                    } catch (e: Exception) {
-                        Log.w("MainActivity", "Fallback sendConfigSync error: ${e.message}")
                     }
-                }, "FallbackConfigSyncSender").start()
-            }
+                } catch (e: Exception) {
+                    Log.w("MainActivity", "Fallback sendConfigSync error: ${e.message}")
+                }
+            }, "FallbackConfigSyncSender").start()
         }
     }
 
@@ -2735,9 +2774,9 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 val targetedUs = targetSrvIp.isNotEmpty() && ControlChannel.isOwnLocalIp(targetSrvIp)
-                val lockedIp = ControlChannel.selectedServerIp
-                val matchesPlay = !lockedIp.isNullOrBlank() && senderIp == lockedIp
-                val matchesServe = AudioStreamService.isServing && targetedUs
+                val matchesPlay = ControlChannel.matchesSelectedServer(senderIp)
+                val matchesServe = AudioStreamService.isServing &&
+                    (targetedUs || senderIp == AudioStreamService.internalAudioStreamerInstance?.getTargetIp())
                 if (!matchesPlay && !matchesServe) {
                     return
                 }
@@ -2803,6 +2842,19 @@ class MainActivity : AppCompatActivity() {
                     }
                     syncAllBufferModeRadioGroups(mode)
                     syncedMode = mode
+                    if (!json.has("custom_buffer_ms")) {
+                        val mappedMs = when (mode) {
+                            "LOW" -> 20f
+                            "MEDIUM" -> 40f
+                            "HIGH" -> 80f
+                            else -> null
+                        }
+                        if (mappedMs != null) {
+                            syncAllTargetBufferSliders(mappedMs)
+                            AudioNative.safeSetTargetBufferMs(mappedMs)
+                            syncedBufMs = mappedMs
+                        }
+                    }
                 }
                 if (json.has("auto_buffer")) {
                     AudioNative.safeSetAutoMode(json.getBoolean("auto_buffer"))
@@ -2814,9 +2866,10 @@ class MainActivity : AppCompatActivity() {
                 if (!(isPartyJoinedActive && isHostSync)) {
                     if (json.has("volume_gain")) {
                         val g = json.getDouble("volume_gain").toFloat().coerceIn(0f, 2f)
+                        val qGain = quantizeGain(g)
                         try {
-                            binding.sliderGain.value = quantizeGain(g)
-                            binding.tvGainValue.text = "${(g * 100).toInt()}%"
+                            binding.sliderGain.value = qGain
+                            binding.tvGainValue.text = "${kotlin.math.round(qGain * 100f).toInt()}%"
                         } catch (e: Exception) {
                             Log.w("AirSpeaker", "Could not set sliderGain value: ${e.message}")
                         }
@@ -2863,6 +2916,13 @@ class MainActivity : AppCompatActivity() {
 
             if (json.has("pc_streaming")) {
                 pcStreamingHintActive = json.optBoolean("pc_streaming", false)
+            }
+            if (!fromCache) {
+                val srcName = json.optString("pc_name", "").ifBlank { json.optString("device", "") }
+                binding.tvSyncBadge.text = if (srcName.isNotBlank()) "✓ Synced from $srcName" else "✓ Synced"
+                binding.tvSyncBadge.visibility = View.VISIBLE
+                handler.removeCallbacks(syncBadgeClearRunnable)
+                handler.postDelayed(syncBadgeClearRunnable, 2200L)
             }
         } finally {
             suppressSync = false

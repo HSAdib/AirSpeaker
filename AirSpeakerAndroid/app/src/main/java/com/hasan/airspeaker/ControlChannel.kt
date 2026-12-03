@@ -136,15 +136,15 @@ class ControlChannel(
     }
 
     fun sendConfigSync(json: JSONObject, targetIp: String? = null, extraTargets: List<String> = emptyList()) {
-        val isPartyHostBroadcast = extraTargets.isNotEmpty() || (isHostingOrExtendingParty && !isExtendingParty)
-        val sel = selectedServerIp
-        if (!isPartyHostBroadcast && !isPartyJoinerActive && !Companion.isPartyJoinerActive && !AudioStreamService.isServing && !sel.isNullOrBlank()) {
-            json.put("target_server_ip", sel)
+        val isPartyHostBroadcast = json.optBoolean("is_party_host", false) || (isHostingOrExtendingParty && !isExtendingParty)
+        val lockedSrv = selectedServerIp?.takeIf { !isOwnLocalIp(it) }
+        val explicitDest = targetIp?.takeIf { !isOwnLocalIp(it) }
+        val effectiveTarget = lockedSrv ?: explicitDest
+        if (!isPartyHostBroadcast && !isPartyJoinerActive && !Companion.isPartyJoinerActive && !AudioStreamService.isServing && !effectiveTarget.isNullOrBlank()) {
+            json.put("target_server_ip", effectiveTarget)
         } else {
             json.remove("target_server_ip")
         }
-        val lockedSrv = selectedServerIp?.takeIf { !isOwnLocalIp(it) }
-        val explicitDest = targetIp?.takeIf { !isOwnLocalIp(it) }
         thread(name = "ConfigSyncSender", isDaemon = true) {
             try {
                 val data = json.toString().toByteArray(Charsets.UTF_8)
@@ -380,9 +380,9 @@ class ControlChannel(
                             }
                             val targetedUs = targetSrvIp.isNotEmpty() && isOwnLocalIp(targetSrvIp)
                             if (!isPartyJoinerActive && !Companion.isPartyJoinerActive) {
-                                val lockedIp = selectedServerIp
-                                val matchesPlay = !lockedIp.isNullOrBlank() && senderIp == lockedIp
-                                val matchesServe = AudioStreamService.isServing && targetedUs
+                                val matchesPlay = matchesSelectedServer(senderIp)
+                                val matchesServe = AudioStreamService.isServing &&
+                                    (targetedUs || senderIp == AudioStreamService.internalAudioStreamerInstance?.getTargetIp())
                                 if (!matchesPlay && !matchesServe) {
                                     continue
                                 }
@@ -629,6 +629,13 @@ class ControlChannel(
                 lastKnownPcIp = cleanIp
             }
             reconcileServers()
+        }
+
+        fun matchesSelectedServer(senderIp: String): Boolean {
+            val locked = selectedServerIp?.trim().orEmpty()
+            if (locked.isEmpty() || senderIp.isBlank()) return false
+            if (senderIp == locked) return true
+            return discoveredServers[locked]?.allIps?.contains(senderIp) == true
         }
 
         fun sendDisconnectNotice(serverIp: String?) {

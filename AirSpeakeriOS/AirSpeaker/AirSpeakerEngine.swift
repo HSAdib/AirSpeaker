@@ -614,6 +614,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     @Published public var serveTxPps: Int = 0
     @Published public var servePeakLevel: Float = 0.0
     @Published public var underrunCount: Int = 0
+    @Published public var syncFeedbackText: String = ""
 
     @Published public var volume: Float = 1.0 {
         didSet {
@@ -746,6 +747,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     // Slider debouncing and dragging state
     public var isUserDraggingSlider: Bool = false
     private var configSyncDebounceWorkItem: DispatchWorkItem?
+    private var syncFeedbackWorkItem: DispatchWorkItem?
     private var eqSaveWorkItem: DispatchWorkItem?
     private let eqSaveQueue = DispatchQueue(label: "com.hasan.airspeaker.eqSaveQueue", qos: .utility)
     private var atomicFrameDurationMs: Double = 5.0
@@ -988,13 +990,28 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         stateLock.unlock()
     }
 
-    public func scheduleConfigSync(delaySeconds: Double = 0.06) {
+    public func scheduleConfigSync(delaySeconds: Double = 0.05) {
         configSyncDebounceWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             self?.sendConfigSync()
         }
         configSyncDebounceWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds, execute: workItem)
+    }
+
+    private func flashSyncFeedback(_ source: String) {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmed.isEmpty ? "✓ Synced" : "✓ Synced from \(trimmed)"
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.syncFeedbackWorkItem?.cancel()
+            self.syncFeedbackText = text
+            let item = DispatchWorkItem { [weak self] in
+                self?.syncFeedbackText = ""
+            }
+            self.syncFeedbackWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: item)
+        }
     }
 
     public func updateServeTargetIp(_ ip: String) {
@@ -2365,8 +2382,11 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             }
             let targetedUs = !targetServerIp.isEmpty && AirSpeakerEngine.getLocalIpv4Addresses().contains(targetServerIp)
             if !isPartyJoined {
-                let matchesPlay = (selectedServerIp != nil && senderIp == selectedServerIp!)
-                let matchesServe = isInternalAudioServing && targetedUs
+                let matchesPlay = (selectedServerIp != nil && (senderIp == selectedServerIp! || atomicAllowedSenderIps.contains(senderIp)))
+                stateLock.lock()
+                let serveTarget = atomicServeTargetIp
+                stateLock.unlock()
+                let matchesServe = isInternalAudioServing && (targetedUs || (!serveTarget.isEmpty && senderIp == serveTarget))
                 if !matchesPlay && !matchesServe {
                     return
                 }
@@ -2431,6 +2451,13 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 }
                 if let bMode = payload["buffer_mode"] as? String {
                     bufferMode = bMode
+                    if payload["custom_buffer_ms"] == nil {
+                        if bMode == "LOW" { bufferTargetMs = 20 }
+                        else if bMode == "MEDIUM" { bufferTargetMs = 40 }
+                        else if bMode == "HIGH" { bufferTargetMs = 80 }
+                    }
+                } else if payload["auto_buffer"] as? Bool == true {
+                    bufferMode = "AUTO"
                 }
                 if let targetMs = (payload["custom_buffer_ms"] as? NSNumber)?.intValue {
                     bufferTargetMs = min(200, max(10, targetMs))
@@ -2445,6 +2472,9 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             if let pcStreaming = payload["pc_streaming"] as? Bool, pcStreaming && !isAudioPlaying {
                 statusMessage = "PC is streaming — Tap Start Speaker Player"
             }
+            let pcName = (payload["pc_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let devName = (payload["device"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            flashSyncFeedback(!pcName.isEmpty ? pcName : (!devName.isEmpty ? devName : senderIp))
 
         case "PARTY_KICK":
             let targetIp = payload["target_ip"] as? String ?? ""
@@ -2516,8 +2546,24 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 }
                 return
             }
-            if let sel = self.selectedServerIp, !sel.isEmpty, sel != "255.255.255.255" {
-                self.sendControlMessage(cfg, toIp: sel)
+            var dests: [String] = []
+            let localIps = AirSpeakerEngine.getLocalIpv4Addresses()
+            if let sel = self.selectedServerIp, !sel.isEmpty, sel != "0.0.0.0", sel != "255.255.255.255", !localIps.contains(sel) {
+                dests.append(sel)
+            }
+            if self.isInternalAudioServing {
+                self.stateLock.lock()
+                let serveTarget = self.atomicServeTargetIp
+                self.stateLock.unlock()
+                for cand in [serveTarget, self.connectedServerIp] {
+                    let clean = cand.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty && clean != "0.0.0.0" && clean != "255.255.255.255" && !localIps.contains(clean) && !dests.contains(clean) {
+                        dests.append(clean)
+                    }
+                }
+            }
+            for d in dests {
+                self.sendControlMessage(cfg, toIp: d)
             }
         }
 
@@ -3102,7 +3148,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.8"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.9"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

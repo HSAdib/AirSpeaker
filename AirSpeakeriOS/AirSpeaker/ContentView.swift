@@ -512,7 +512,7 @@ struct PlayerStudioTab: View {
                                 get: { Double(engine.volume) },
                                 set: { newVal in
                                     engine.volume = Float(newVal)
-                                    engine.scheduleConfigSync(delaySeconds: 0.08)
+                                    engine.scheduleConfigSync(delaySeconds: 0.05)
                                 }
                             ),
                             in: 0.0...2.0,
@@ -1257,7 +1257,7 @@ struct SettingsStudioTab: View {
     @State private var listenPortInput: String = ""
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.8"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.9"
     }
 
     var body: some View {
@@ -1765,31 +1765,45 @@ struct TargetBufferControlSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("STABILITY / DELAY BUFFER:")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(.white)
+            HStack {
+                Text("STABILITY / DELAY BUFFER:")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                Spacer()
+                if !engine.syncFeedbackText.isEmpty {
+                    Text(engine.syncFeedbackText)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(M3.tertiary)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: engine.syncFeedbackText)
 
             HStack(spacing: 4) {
                 RadioChip(title: "20 ms (Low)", isSelected: engine.bufferMode == "LOW") {
+                    engine.soundMode = "CUSTOM"
                     engine.bufferMode = "LOW"
                     engine.bufferTargetMs = 20
                     engine.sendConfigSync()
                 }
                 RadioChip(title: "40 ms (Med)", isSelected: engine.bufferMode == "MEDIUM") {
+                    engine.soundMode = "CUSTOM"
                     engine.bufferMode = "MEDIUM"
                     engine.bufferTargetMs = 40
                     engine.sendConfigSync()
                 }
                 RadioChip(title: "80 ms (High)", isSelected: engine.bufferMode == "HIGH") {
+                    engine.soundMode = "CUSTOM"
                     engine.bufferMode = "HIGH"
                     engine.bufferTargetMs = 80
                     engine.sendConfigSync()
                 }
                 RadioChip(title: "Auto", isSelected: engine.bufferMode == "AUTO") {
+                    engine.soundMode = "CUSTOM"
                     engine.bufferMode = "AUTO"
                     engine.sendConfigSync()
                 }
                 RadioChip(title: "Custom", isSelected: engine.bufferMode == "CUSTOM") {
+                    engine.soundMode = "CUSTOM"
                     engine.bufferMode = "CUSTOM"
                     engine.sendConfigSync()
                 }
@@ -1810,8 +1824,9 @@ struct TargetBufferControlSection: View {
                     get: { Double(engine.bufferTargetMs) },
                     set: { newVal in
                         engine.bufferTargetMs = Int(round(newVal))
+                        engine.soundMode = "CUSTOM"
                         engine.bufferMode = "CUSTOM"
-                        engine.scheduleConfigSync(delaySeconds: 0.08)
+                        engine.scheduleConfigSync(delaySeconds: 0.05)
                     }
                 ),
                 in: 10.0...200.0,

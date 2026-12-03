@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.5.8")
+        self.assertEqual(version.APP_VERSION, "1.6.0")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2848,6 +2848,132 @@ class RegressionFixesTest(unittest.TestCase):
         c_app._udp_sender.set_volume_gain.assert_not_called()
         c_app._phone_receiver.set_volume_gain.assert_called_once_with(1.0)
         c_app._party_join_receiver.set_volume_gain.assert_called_once_with(1.0)
+
+    def test_v159_phone_to_pc_bidirectional_sync_and_no_pingpong(self):
+        import collections
+        from unittest.mock import MagicMock
+        import ui
+
+        class _Var:
+            def __init__(self, v):
+                self._v = v
+            def get(self):
+                return self._v
+            def set(self, v):
+                self._v = v
+
+        class _Lbl:
+            def __init__(self):
+                self.text = ""
+            def config(self, **kw):
+                if "text" in kw:
+                    self.text = kw["text"]
+
+        app = self._make_mock_ui_app()
+        app.root = MagicMock()
+        app._session_id = 424242
+        app._config_rev = 1
+        app._seen_sync_ids = collections.deque(maxlen=32)
+        app._last_applied_rev_by_session = {}
+        app._party_view_state = "HOST"
+        app._party_streaming = False
+        app._normal_streaming = True
+        app._streaming = True
+        app._party_joined_active = False
+        app._play_active = False
+        app._play_selected_server_ip = ""
+        app._manual_ip_override = None
+        app._is_dragging_slider = False
+        app._last_local_slider_time = 0.0
+        app._buffer_sync_after_id = None
+        app._gain_sync_after_id = None
+        app._sync_badge_after_id = None
+        app._last_buf_slider_val = 30.0
+        app._last_gain_slider_val = 1.0
+
+        app.ip_var = _Var("192.168.1.55")
+        app.buffer_mode_var = _Var("AUTO")
+        app.custom_buffer_var = _Var(30.0)
+        app.codec_var = _Var(0)
+        app.bitrate_var = _Var("192")
+        app.frame_ms_var = _Var("5")
+        app.audio_profile_var = _Var("BALANCED")
+        app.volume_gain_var = _Var(1.0)
+        app.muted_var = _Var(False)
+        app.direction_var = _Var("PC_TO_PHONE")
+        app.sync_os_vol_var = _Var(False)
+        app.use_virtual_speaker_var = _Var(False)
+        app.play_target_var = _Var("30.0 ms")
+        buf_lbl = _Lbl()
+        app._buffer_val_labels = [buf_lbl]
+        app.buffer_val_label = _Lbl()
+        badge_lbl = _Lbl()
+        app._sync_badge_labels = [badge_lbl]
+
+        app._adapter_data = [{"ip": "192.168.1.10", "is_up": True}]
+        app._control_listener = MagicMock()
+        app._control_listener._get_local_ips.return_value = {"192.168.1.10", "10.0.0.50"}
+        app._get_local_adapter_ips = lambda: ui.AirSpeakerApp._get_local_adapter_ips(app)
+        app._check_target_server_ownership = lambda msg: ui.AirSpeakerApp._check_target_server_ownership(app, msg)
+        app._flash_sync_badge = lambda src="": ui.AirSpeakerApp._flash_sync_badge(app, src)
+        app._get_all_target_ips = lambda: ["192.168.1.55"]
+
+        # 1. Stale Party Host view does NOT block Phone -> PC CONFIG_SYNC
+        ui.AirSpeakerApp._apply_incoming_config(app, {
+            "type": "CONFIG_SYNC",
+            "_sender_ip": "192.168.1.55",
+            "device": "Pixel 9",
+            "session_id": 999,
+            "rev": 12,
+            "buffer_mode": "LOW",
+            "custom_buffer_ms": 20.0,
+            "codec": 1,
+            "opus_bitrate_kbps": 256,
+            "audio_profile": "CUSTOM",
+            "volume_gain": 0.7318,
+            "muted": True,
+        })
+        self.assertEqual(app.buffer_mode_var.get(), "LOW")
+        self.assertEqual(app.custom_buffer_var.get(), 20.0)
+        self.assertEqual(app._last_buf_slider_val, 20.0)
+        self.assertEqual(app.codec_var.get(), 1)
+        self.assertEqual(app.bitrate_var.get(), "256")
+        self.assertAlmostEqual(app.volume_gain_var.get(), 0.74, places=2)
+        self.assertAlmostEqual(app._last_gain_slider_val, 0.74, places=2)
+        self.assertIs(app.muted_var.get(), True)
+        self.assertIs(ui.AirSpeakerApp._get_current_config(app)["is_party_host"], False)
+        self.assertIn("✓ Synced", badge_lbl.text)
+
+        # 2. Buffer mode without custom_buffer_ms still updates slider & labels
+        ui.AirSpeakerApp._apply_incoming_config(app, {
+            "type": "CONFIG_SYNC",
+            "_sender_ip": "192.168.1.55",
+            "device": "Pixel 9",
+            "session_id": 999,
+            "rev": 13,
+            "buffer_mode": "HIGH",
+        })
+        self.assertEqual(app.custom_buffer_var.get(), 80.0)
+        self.assertEqual(buf_lbl.text, "80.0 ms")
+
+        # 4. Multi-adapter _get_local_adapter_ips includes ControlListener._get_local_ips()
+        local_ips = app._get_local_adapter_ips()
+        self.assertIn("10.0.0.50", local_ips)
+        targeted_us, targeted_other = app._check_target_server_ownership({"target_server_ip": "10.0.0.50"})
+        self.assertIs(targeted_us, True)
+        self.assertIs(targeted_other, False)
+
+        # 5. Android & iOS source checks for v1.5.9 sync fixes
+        root_dir = Path(__file__).resolve().parents[2]
+        streamer_kt = (root_dir / "AirSpeakerAndroid/app/src/main/java/com/hasan/airspeaker/InternalAudioStreamer.kt").read_text(encoding="utf-8")
+        main_kt = (root_dir / "AirSpeakerAndroid/app/src/main/java/com/hasan/airspeaker/MainActivity.kt").read_text(encoding="utf-8")
+        layout_xml = (root_dir / "AirSpeakerAndroid/app/src/main/res/layout/activity_main.xml").read_text(encoding="utf-8")
+        ios_engine = (root_dir / "AirSpeakeriOS/AirSpeaker/AirSpeakerEngine.swift").read_text(encoding="utf-8")
+        self.assertIn("fun getTargetIp()", streamer_kt)
+        self.assertNotIn("val isHost = isPartyHostBroadcastActive || (partyModeScreen == \"HOST\")", main_kt)
+        self.assertIn("android:stepSize=\"0.02\"", layout_xml)
+        self.assertIn("syncFeedbackText", ios_engine)
+        self.assertIn("atomicAllowedSenderIps.contains(senderIp)", ios_engine)
 
 
 def main() -> None:

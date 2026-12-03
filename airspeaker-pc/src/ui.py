@@ -326,6 +326,8 @@ class AirSpeakerApp:
         self._gain_sync_after_id: Optional[str] = None
         self._buffer_sync_after_id: Optional[str] = None
         self._save_config_after_id: Optional[str] = None
+        self._sync_badge_labels: List[tk.Label] = []
+        self._sync_badge_after_id: Optional[str] = None
         self._phone_audio_engine = self.cfg.get("audio_output_engine", "OBOE_LOW_LATENCY")
         self._phone_audio_fx = bool(self.cfg.get("enable_audio_effects", False))
         self._phone_exclusive_mode = self.cfg.get("exclusive_audio_mode", "MIX_WITH_OTHERS")
@@ -440,7 +442,19 @@ class AirSpeakerApp:
         return card
 
     def _build_target_buffer_card(self, parent: tk.Misc, title: str = "Buffer & Stability") -> tk.Frame:
-        bf = self._make_card(parent, title=title, accent=PRIMARY, padx=12, pady=8)
+        bf = self._make_card(parent, title=None, accent=PRIMARY, padx=12, pady=8)
+        hdr_row = tk.Frame(bf, bg=CARD_BG)
+        hdr_row.pack(fill="x", pady=(0, 6))
+        tk.Label(
+            hdr_row, text=title.upper(), bg=CARD_BG, fg=PRIMARY,
+            font=FONT_UI_XS, anchor="w",
+        ).pack(side="left")
+        badge_lbl = tk.Label(
+            hdr_row, text="", bg=CARD_BG, fg=ACCENT,
+            font=FONT_UI_XS, anchor="e",
+        )
+        badge_lbl.pack(side="right")
+        self._sync_badge_labels.append(badge_lbl)
         buf_box = tk.Frame(bf, bg=CARD_BG)
         buf_box.pack(fill="x", pady=(0, 4))
         for text, val in [("20 ms", "LOW"), ("40 ms", "MEDIUM"), ("80 ms", "HIGH"), ("Auto", "AUTO"), ("Custom", "CUSTOM")]:
@@ -468,6 +482,33 @@ class AirSpeakerApp:
         self._buffer_val_labels.append(lbl)
         self.buffer_val_label = lbl
         return bf
+
+    def _flash_sync_badge(self, source_name: str = "") -> None:
+        text = f"✓ Synced from {source_name}" if source_name else "✓ Synced"
+        for lbl in getattr(self, "_sync_badge_labels", []):
+            try:
+                lbl.config(text=text)
+            except Exception:
+                pass
+        prev_id = getattr(self, "_sync_badge_after_id", None)
+        if prev_id is not None and hasattr(self, "root"):
+            try:
+                self.root.after_cancel(prev_id)
+            except Exception:
+                pass
+            self._sync_badge_after_id = None
+        if hasattr(self, "root") and hasattr(self.root, "after"):
+            def _clear_badge() -> None:
+                self._sync_badge_after_id = None
+                for lbl in getattr(self, "_sync_badge_labels", []):
+                    try:
+                        lbl.config(text="")
+                    except Exception:
+                        pass
+            try:
+                self._sync_badge_after_id = self.root.after(2200, _clear_badge)
+            except Exception:
+                pass
 
     def _build_eq_corner_button(self, parent: tk.Misc, ctx_key: str, title_label: str) -> StudioButton:
         if not hasattr(self, "_eq_corner_buttons"):
@@ -2704,7 +2745,8 @@ class AirSpeakerApp:
                 codec_net_ms = 6
                 quality_note = f"Opus {bitrate}k (Studio Max)"
         total_ms = capture_ms + frame_ms + codec_net_ms + buf_ms + hw_ms
-        return total_ms, f"Expected Delay: ~{total_ms} ms ({quality_note}, {frame_ms}ms frame + {buf_ms}ms buf)"
+        buf_note = f"Auto {buf_ms}ms" if self.buffer_mode_var.get() == "AUTO" else f"{buf_ms}ms buf"
+        return total_ms, f"Expected Delay: ~{total_ms} ms ({quality_note}, {frame_ms}ms frame + {buf_note})"
 
     def _update_expected_delay_label(self) -> None:
         _, text = self._compute_expected_delay_ms()
@@ -2763,7 +2805,7 @@ class AirSpeakerApp:
 
     def _get_current_config(self) -> Dict[str, Any]:
         sync_id = (int(time.time() * 1000) ^ (self._config_rev << 12) ^ self._session_id) & 0x7FFFFFFF
-        is_host = bool(self._party_streaming or self._party_view_state == "HOST")
+        is_host = bool(self._party_streaming)
         cfg = {
             "type": "CONFIG_SYNC",
             "session_id": self._session_id,
@@ -2824,9 +2866,15 @@ class AirSpeakerApp:
                 self._udp_sender.set_codec_and_bitrate(c, br, f_ms)
                 self._udp_sender.set_routing_and_gain(True, 1.0, muted)
 
-        targets = self._get_all_target_ips()
-        if not targets and self._play_selected_server_ip:
-            targets = [self._play_selected_server_ip]
+        if self._party_streaming:
+            targets = self._get_all_target_ips()
+        else:
+            targets = []
+            if self._play_selected_server_ip:
+                targets.append(self._play_selected_server_ip)
+            for t in self._get_all_target_ips():
+                if t and t not in targets:
+                    targets.append(t)
         if targets:
             self._send_config_reliable(targets, cfg)
 
@@ -2871,6 +2919,13 @@ class AirSpeakerApp:
                 self._party_join_receiver.set_target_buffer_ms(self.custom_buffer_var.get())
                 self._party_join_receiver.set_auto_mode(self.buffer_mode_var.get() == "AUTO")
             self._update_codec_ui_state()
+            self._last_buf_slider_val = round(float(self.custom_buffer_var.get()), 1)
+            self._last_gain_slider_val = round(float(self.volume_gain_var.get()), 2)
+            if hasattr(self, "root") and hasattr(self.root, "update_idletasks"):
+                try:
+                    self.root.update_idletasks()
+                except Exception:
+                    pass
         finally:
             self._suppress_sync = False
 
@@ -2973,7 +3028,7 @@ class AirSpeakerApp:
                 self.root.after_cancel(self._buffer_sync_after_id)
             except Exception:
                 pass
-        self._buffer_sync_after_id = self.root.after(80, self._on_local_setting_changed)
+        self._buffer_sync_after_id = self.root.after(50, self._on_local_setting_changed)
 
     def _set_os_volume_async(self, vol: float, muted: bool) -> None:
         if sys.platform.startswith("win"):
@@ -3023,7 +3078,7 @@ class AirSpeakerApp:
                 self.root.after_cancel(self._gain_sync_after_id)
             except Exception:
                 pass
-        self._gain_sync_after_id = self.root.after(80, self._on_local_setting_changed)
+        self._gain_sync_after_id = self.root.after(50, self._on_local_setting_changed)
 
     def _toggle_mute(self) -> None:
         m = not self.muted_var.get()
@@ -3100,7 +3155,7 @@ class AirSpeakerApp:
                 return
 
         # Party Host Authority: Host rejects all joiner CONFIG_SYNC overrides
-        is_party_host_active = bool(self._party_streaming or self._party_view_state == "HOST")
+        is_party_host_active = bool(self._party_streaming)
         if is_party_host_active:
             with self._party_lock:
                 is_known_joiner = sender_ip in self._party_devices
@@ -3217,10 +3272,42 @@ class AirSpeakerApp:
                     pass
 
             if not slider_protected:
+                buf_after = getattr(self, "_buffer_sync_after_id", None)
+                if buf_after is not None and hasattr(self, "root"):
+                    try:
+                        self.root.after_cancel(buf_after)
+                    except Exception:
+                        pass
+                    self._buffer_sync_after_id = None
+                gain_after = getattr(self, "_gain_sync_after_id", None)
+                if gain_after is not None and hasattr(self, "root"):
+                    try:
+                        self.root.after_cancel(gain_after)
+                    except Exception:
+                        pass
+                    self._gain_sync_after_id = None
+
                 if "buffer_mode" in msg:
                     bmode = str(msg["buffer_mode"])
                     if bmode in ("LOW", "MEDIUM", "HIGH", "AUTO", "CUSTOM"):
                         self.buffer_mode_var.set(bmode)
+                        if "custom_buffer_ms" not in msg and bmode in ("LOW", "MEDIUM", "HIGH"):
+                            preset_ms = {"LOW": 20.0, "MEDIUM": 40.0, "HIGH": 80.0}[bmode]
+                            self._last_buf_slider_val = round(preset_ms, 1)
+                            self.custom_buffer_var.set(preset_ms)
+                            for lbl in getattr(self, "_buffer_val_labels", []):
+                                try:
+                                    lbl.config(text=f"{preset_ms:.1f} ms")
+                                except Exception:
+                                    pass
+                            if hasattr(self, "buffer_val_label"):
+                                self.buffer_val_label.config(text=f"{preset_ms:.1f} ms")
+                            if hasattr(self, "play_target_var"):
+                                self.play_target_var.set(f"{preset_ms:.1f} ms")
+                            if self._phone_receiver:
+                                self._phone_receiver.set_target_buffer_ms(preset_ms)
+                            if self._party_join_receiver:
+                                self._party_join_receiver.set_target_buffer_ms(preset_ms)
 
                 is_auto_sync = (self.buffer_mode_var.get() == "AUTO")
                 if "auto_buffer" in msg:
@@ -3234,7 +3321,7 @@ class AirSpeakerApp:
                     try:
                         c = float(msg["custom_buffer_ms"])
                         if math.isfinite(c):
-                            c = max(10.0, min(200.0, c))
+                            c = max(10.0, min(200.0, round(c / 2.5) * 2.5))
                             self._last_buf_slider_val = round(c, 1)
                             self.custom_buffer_var.set(c)
                             for lbl in getattr(self, "_buffer_val_labels", []):
@@ -3255,11 +3342,12 @@ class AirSpeakerApp:
 
                 # In Party Joiner mode, preserve each joiner's own local volume & mute
                 if not (self._party_joined_active and is_party_host_sync):
+                    vol_or_mute_updated = False
                     if "volume_gain" in msg:
                         try:
                             g = float(msg["volume_gain"])
                             if math.isfinite(g):
-                                g = max(0.0, min(2.0, g))
+                                g = max(0.0, min(2.0, round(g / 0.02) * 0.02))
                                 self._last_gain_slider_val = round(g, 2)
                                 self.volume_gain_var.set(g)
                                 self.gain_val_label.config(text=f"{int(round(g * 100))}%")
@@ -3271,6 +3359,7 @@ class AirSpeakerApp:
                                     self._phone_receiver.set_volume_gain(rx_gain)
                                 if self._party_join_receiver:
                                     self._party_join_receiver.set_volume_gain(rx_gain)
+                                vol_or_mute_updated = True
                         except (ValueError, TypeError):
                             pass
 
@@ -3286,6 +3375,21 @@ class AirSpeakerApp:
                             self._phone_receiver.set_muted(m)
                         if self._party_join_receiver:
                             self._party_join_receiver.set_muted(m)
+                        vol_or_mute_updated = True
+
+                    if vol_or_mute_updated:
+                        sync_os = bool(getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get())
+                        vs_active = bool(self._streaming and getattr(self, "use_virtual_speaker_var", None) and self.use_virtual_speaker_var.get())
+                        if sync_os and not vs_active:
+                            try:
+                                os_target = min(1.0, max(0.0, float(self.volume_gain_var.get())))
+                                os_mute = bool(self.muted_var.get())
+                                if callable(getattr(self, "_set_os_volume_async", None)):
+                                    self._set_os_volume_async(os_target, os_mute)
+                                self._last_os_vol = os_target
+                                self._last_os_mute = os_mute
+                            except Exception:
+                                pass
 
             if "direction" in msg and not self._party_joined_active:
                 d = str(msg["direction"])
@@ -3304,6 +3408,21 @@ class AirSpeakerApp:
             self._update_codec_ui_state()
             self._update_expected_delay_label()
             self._update_party_join_host_cfg_label()
+
+            hist = getattr(self, "_delay_history", None)
+            if isinstance(hist, (list, collections.deque)) and len(hist) > 0 and callable(getattr(self, "_draw_delay_graph", None)):
+                try:
+                    self._draw_delay_graph(
+                        float(hist[-1]),
+                        float(self.custom_buffer_var.get() or 30.0),
+                        self._compute_expected_delay_ms()[0],
+                        int(self._phone_stats.get("lost_packets", 0) or 0),
+                        append_history=False,
+                    )
+                except Exception:
+                    pass
+            if callable(getattr(self, "_flash_sync_badge", None)):
+                self._flash_sync_badge(dev_name or sender_ip)
 
             if self._streaming:
                 c = self.codec_var.get()
@@ -3324,6 +3443,11 @@ class AirSpeakerApp:
 
             self._schedule_save_config(250)
             logger.info("Applied incoming CONFIG_SYNC rev %d (session=%s, sync_id=%s)", incoming_rev, incoming_session_id, incoming_sync_id)
+            if hasattr(self, "root") and hasattr(self.root, "update_idletasks"):
+                try:
+                    self.root.update_idletasks()
+                except Exception:
+                    pass
         finally:
             self._suppress_sync = False
 
@@ -3602,7 +3726,7 @@ class AirSpeakerApp:
 
     def _auto_refresh_adapters_if_changed(self, force: bool = False, prefer_subnet_of: Optional[str] = None) -> None:
         now = time.monotonic()
-        min_gap = 1.5 if force else 3.0
+        min_gap = 0.0 if force else 3.0
         if (now - self._last_adapter_poll_time) < min_gap:
             return
         self._last_adapter_poll_time = now
@@ -3628,8 +3752,24 @@ class AirSpeakerApp:
         try:
             for ad in self._adapter_data:
                 ip = (ad.get("ip") or "").strip()
-                if ip and ip != "0.0.0.0":
+                if ip and ip not in ("0.0.0.0", "255.255.255.255"):
                     ips.add(ip)
+        except Exception:
+            pass
+        try:
+            cl_get = getattr(getattr(self, "_control_listener", None), "_get_local_ips", None)
+            if callable(cl_get):
+                for ip in (cl_get() or []):
+                    clean = str(ip or "").strip()
+                    if clean and clean not in ("0.0.0.0", "255.255.255.255"):
+                        ips.add(clean)
+        except Exception:
+            pass
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                clean = str(info[4][0] or "").strip()
+                if clean and clean not in ("0.0.0.0", "255.255.255.255"):
+                    ips.add(clean)
         except Exception:
             pass
         return ips
@@ -4058,10 +4198,13 @@ class AirSpeakerApp:
             self._suppress_sync = True
             try:
                 if update_vol:
-                    self.volume_gain_var.set(round(os_vol, 2))
-                    self.gain_val_label.config(text=f"{int(os_vol * 100)}%")
+                    snapped_vol = max(0.0, min(2.0, round(os_vol / 0.02) * 0.02))
+                    self._last_gain_slider_val = round(snapped_vol, 2)
+                    self.volume_gain_var.set(snapped_vol)
+                    pct_str = f"{int(round(snapped_vol * 100))}%"
+                    self.gain_val_label.config(text=pct_str)
                     if hasattr(self, "conn_vol_pct_label"):
-                        self.conn_vol_pct_label.config(text=f"{int(os_vol * 100)}%")
+                        self.conn_vol_pct_label.config(text=pct_str)
                 if not (ignore_os_mute and os_mute):
                     self.muted_var.set(eff_mute)
                     self.mute_btn.config(bg=ERROR_BG if eff_mute else INPUT_BG, text="MUTED" if eff_mute else "MUTE")
@@ -4071,6 +4214,11 @@ class AirSpeakerApp:
                     self._phone_receiver.set_volume_gain(1.0)
                 if self._party_join_receiver:
                     self._party_join_receiver.set_volume_gain(1.0)
+                if hasattr(self, "root") and hasattr(self.root, "update_idletasks"):
+                    try:
+                        self.root.update_idletasks()
+                    except Exception:
+                        pass
             finally:
                 self._suppress_sync = False
             self._on_local_setting_changed()
@@ -4850,6 +4998,13 @@ class AirSpeakerApp:
             self._update_codec_ui_state()
             self._update_expected_delay_label()
             self._update_party_join_host_cfg_label()
+            self._last_buf_slider_val = round(float(self.custom_buffer_var.get()), 1)
+            self._last_gain_slider_val = round(float(self.volume_gain_var.get()), 2)
+            if hasattr(self, "root") and hasattr(self.root, "update_idletasks"):
+                try:
+                    self.root.update_idletasks()
+                except Exception:
+                    pass
         finally:
             self._suppress_sync = False
 

@@ -137,6 +137,8 @@ class InternalAudioStreamer {
         }
     }
 
+    fun getTargetIp(): String = targetIpRef.get()
+
     fun start(projection: MediaProjection, targetIp: String = "255.255.255.255", targetPort: Int = 5004): Boolean {
         if (isRunning.get()) return true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

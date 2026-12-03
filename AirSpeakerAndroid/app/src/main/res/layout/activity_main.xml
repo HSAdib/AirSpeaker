@@ -482,15 +482,33 @@
                 android:fontFamily="sans-serif" />
 
             <!-- Buffer Preset Selector -->
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:text="STABILITY / DELAY BUFFER:"
-                android:textColor="@color/m3_on_surface"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:fontFamily="sans-serif" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="STABILITY / DELAY BUFFER:"
+                    android:textColor="@color/m3_on_surface"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:fontFamily="sans-serif" />
+
+                <TextView
+                    android:id="@+id/tvSyncBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text=""
+                    android:textColor="@color/m3_tertiary"
+                    android:textSize="11sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <RadioGroup
                 android:id="@+id/rgBufferMode"
@@ -625,6 +643,7 @@
                     android:layout_weight="1"
                     android:valueFrom="0.0"
                     android:valueTo="2.0"
+                    android:stepSize="0.02"
                     android:value="1.0"
                     app:thumbColor="@color/m3_primary"
                     app:trackColorActive="@color/m3_primary"
@@ -1964,7 +1983,7 @@
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AirSpeaker v1.5.8"
+                    android:text="AirSpeaker v1.5.9"
                     android:textColor="@color/m3_on_surface"
                     android:textSize="14sp"
                     android:textStyle="bold"
