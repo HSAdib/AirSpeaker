@@ -1719,6 +1719,8 @@ class AirSpeakerApp:
                     time.sleep(0.25)
                     try:
                         set_system_volume_and_mute(1.0, False)
+                        self._last_os_vol = 1.0
+                        self._last_os_mute = False
                     except Exception:
                         pass
                     self._select_virtual_or_default_capture()
@@ -3079,7 +3081,11 @@ class AirSpeakerApp:
             return
         if not self._party_joined_active:
             cur_paired_ip = self.ip_var.get().strip()
-            matches_play = bool(self._play_selected_server_ip and sender_ip == self._play_selected_server_ip)
+            play_sel = self._play_selected_server_ip
+            servers_map = getattr(self, "_discovered_servers", None)
+            play_entry = servers_map.get(play_sel, {}) if isinstance(servers_map, dict) and play_sel else {}
+            play_all_ips = play_entry.get("all_ips") if isinstance(play_entry, dict) else None
+            matches_play = bool(play_sel and (sender_ip == play_sel or (play_all_ips and sender_ip in play_all_ips)))
             matches_serve = bool(
                 (not self._party_streaming) and (
                     targeted_us
@@ -3259,12 +3265,12 @@ class AirSpeakerApp:
                                 self.gain_val_label.config(text=f"{int(round(g * 100))}%")
                                 if hasattr(self, "conn_vol_pct_label"):
                                     self.conn_vol_pct_label.config(text=f"{int(round(g * 100))}%")
-                                if self._udp_sender:
-                                    self._udp_sender.set_volume_gain(g)
+                                sync_os = bool(getattr(self, "sync_os_vol_var", None) and self.sync_os_vol_var.get())
+                                rx_gain = max(1.0, g) if sync_os else g
                                 if self._phone_receiver:
-                                    self._phone_receiver.set_volume_gain(g)
+                                    self._phone_receiver.set_volume_gain(rx_gain)
                                 if self._party_join_receiver:
-                                    self._party_join_receiver.set_volume_gain(g)
+                                    self._party_join_receiver.set_volume_gain(rx_gain)
                         except (ValueError, TypeError):
                             pass
 
@@ -3368,6 +3374,8 @@ class AirSpeakerApp:
                 time.sleep(0.25)
                 try:
                     set_system_volume_and_mute(1.0, False)
+                    self._last_os_vol = 1.0
+                    self._last_os_mute = False
                 except Exception:
                     pass
                 self._select_virtual_or_default_capture()
@@ -3643,16 +3651,31 @@ class AirSpeakerApp:
             return True, False
         return False, True
 
-    def _register_discovered_server(self, ip: str, hostname: str, port: int, serving: bool, platform: str) -> None:
+    def _register_discovered_server(
+        self,
+        ip: str,
+        hostname: str,
+        port: int,
+        serving: bool,
+        platform: str,
+        extra_ips: Optional[List[str]] = None,
+    ) -> None:
         clean_ip = (ip or "").strip()
         if not clean_ip or clean_ip in ("127.0.0.1", "0.0.0.0", "255.255.255.255"):
             return
-        if clean_ip in self._get_local_adapter_ips():
+        local_ips = self._get_local_adapter_ips()
+        if clean_ip in local_ips:
             return
         now = time.monotonic()
         entry = self._discovered_servers.get(clean_ip, {})
         resolved_name = (hostname or "").strip() or entry.get("name") or entry.get("hostname") or "AirSpeaker Server"
+        merged_ips: List[str] = list(entry.get("all_ips", []))
+        for cand in [clean_ip] + list(extra_ips or []):
+            c_ip = str(cand or "").strip()
+            if c_ip and c_ip not in ("127.0.0.1", "0.0.0.0", "255.255.255.255") and c_ip not in local_ips and c_ip not in merged_ips:
+                merged_ips.append(c_ip)
         entry["ip"] = clean_ip
+        entry["all_ips"] = merged_ips
         entry["name"] = resolved_name
         entry["hostname"] = resolved_name
         entry["port"] = int(port or entry.get("port", AUDIO_PORT))
@@ -3662,13 +3685,26 @@ class AirSpeakerApp:
         self._discovered_servers[clean_ip] = entry
         self._refresh_play_servers_ui()
 
+    def _get_play_allowed_ips(self, ip: str) -> str:
+        clean = (ip or "").strip()
+        if not clean:
+            return ""
+        servers = getattr(self, "_discovered_servers", None)
+        info = servers.get(clean, {}) if isinstance(servers, dict) else {}
+        all_ips = [clean]
+        for extra in (info.get("all_ips") or []):
+            e = str(extra or "").strip()
+            if e and e not in all_ips:
+                all_ips.append(e)
+        return ",".join(all_ips)
+
     def _select_play_server(self, ip: str, name: str = "", manual: bool = True) -> None:
         clean_ip = (ip or "").strip()
         if not clean_ip or clean_ip in ("0.0.0.0", "127.0.0.1", "255.255.255.255"):
             return
         self._play_selected_server_ip = clean_ip
         if self._phone_receiver:
-            self._phone_receiver.set_allowed_sender_ip(clean_ip, require_match=True)
+            self._phone_receiver.set_allowed_sender_ip(self._get_play_allowed_ips(clean_ip), require_match=True)
         if self._control_listener:
             self._control_listener.set_play_state(
                 self._play_active,
@@ -3834,7 +3870,10 @@ class AirSpeakerApp:
             on_stats=self._on_rx_pps_update,
         )
         if self._play_selected_server_ip:
-            self._phone_receiver.set_allowed_sender_ip(self._play_selected_server_ip, require_match=True)
+            self._phone_receiver.set_allowed_sender_ip(
+                self._get_play_allowed_ips(self._play_selected_server_ip),
+                require_match=True,
+            )
         self._phone_receiver.set_volume_gain(self.volume_gain_var.get())
         self._phone_receiver.set_muted(self.muted_var.get())
         if not self._phone_receiver.start():
@@ -4329,7 +4368,8 @@ class AirSpeakerApp:
                                     }
                                     self._refresh_discovered_hosts_ui()
                             else:
-                                self._register_discovered_server(host_ip, dev_name, port, is_serving, platform)
+                                extra_ips = data.get("ips") or []
+                                self._register_discovered_server(host_ip, dev_name, port, is_serving, platform, extra_ips=extra_ips)
                                 if self._discovered_party_hosts.pop(host_ip, None) is not None:
                                     self._refresh_discovered_hosts_ui()
 
@@ -4378,7 +4418,8 @@ class AirSpeakerApp:
                             b_dev = msg.get("device", "Phone Server")
                             b_port = msg.get("audio_port", AUDIO_PORT)
                             b_plat = msg.get("platform", "android")
-                            self._register_discovered_server(sender_ip, b_dev, b_port, is_serving_beacon, b_plat)
+                            extra_ips = msg.get("ips") or []
+                            self._register_discovered_server(sender_ip, b_dev, b_port, is_serving_beacon, b_plat, extra_ips=extra_ips)
                         elif not is_serving_beacon and sender_ip in self._discovered_servers:
                             if self._discovered_servers[sender_ip].get("platform") != "pc":
                                 self._discovered_servers.pop(sender_ip, None)

@@ -154,7 +154,7 @@ public final class Swift5BandBiquadDSP {
         }
 
         let nextEnabled = enabled && anyActive
-        let nextPreamp = (nextEnabled && maxPosDb > 0.05) ? pow(10.0, -0.75 * maxPosDb / 20.0) : 1.0
+        let nextPreamp = (anyActive && maxPosDb > 0.05) ? pow(10.0, -0.75 * maxPosDb / 20.0) : 1.0
 
         lock.lock()
         self.sampleRate = sr
@@ -751,6 +751,8 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
     private var atomicFrameDurationMs: Double = 5.0
     private var atomicServeTargetIp: String = ""
     private var atomicTargetServerPort: UInt16 = 5004
+    private var atomicServePeakLevel: Float = 0.0
+    private var lastServePeakDispatchUptime: TimeInterval = 0
 
     // MARK: - Update Notification States
     @Published public var updateAvailableVersion: String = ""
@@ -1375,7 +1377,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         var lastPacketArrivalUptime: TimeInterval = 0
         var reorderMap: [UInt64: (channels: Int, payload: [UInt8])] = [:]
         reorderMap.reserveCapacity(32)
-        var localLastSyncReq: TimeInterval = 0
+        var localLastSyncReq: TimeInterval = -10.0
         var cachedMyIps: [String] = AirSpeakerEngine.getLocalIpv4Addresses()
         var lastIpRefresh: TimeInterval = ProcessInfo.processInfo.systemUptime
         var btCoalesceL: [Float] = []
@@ -1405,7 +1407,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             inet_ntop(AF_INET, &senderAddr.sin_addr, &senderIpStr, socklen_t(INET_ADDRSTRLEN))
             let senderIp = String(cString: senderIpStr)
 
-            let nowIpTs = Date().timeIntervalSince1970
+            let nowIpTs = ProcessInfo.processInfo.systemUptime
             if nowIpTs - lastIpRefresh > 2.0 {
                 cachedMyIps = AirSpeakerEngine.getLocalIpv4Addresses()
                 lastIpRefresh = nowIpTs
@@ -1482,7 +1484,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 let peersSnapshot = Array(partyPeerIps)
                 peersLock.unlock()
 
-                let nowTs = Date().timeIntervalSince1970
+                let nowTs = ProcessInfo.processInfo.systemUptime
                 if nowTs - lastIpRefresh > 2.0 {
                     cachedMyIps = AirSpeakerEngine.getLocalIpv4Addresses()
                     lastIpRefresh = nowTs
@@ -1499,7 +1501,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 stateLock.lock()
                 self.receivedOpusPacket = true
                 stateLock.unlock()
-                let now = Date().timeIntervalSince1970
+                let now = ProcessInfo.processInfo.systemUptime
                 if now - localLastSyncReq > 2.0 {
                     localLastSyncReq = now
                     DispatchQueue.main.async { [weak self] in
@@ -2022,8 +2024,23 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
             serveLock.unlock()
 
             let peak = min(1.0, Float(maxSample) / 32768.0)
-            DispatchQueue.main.async {
-                self.servePeakLevel = peak
+            let nowPeakTs = ProcessInfo.processInfo.systemUptime
+            var shouldDispatchPeak = false
+            self.stateLock.lock()
+            self.atomicServePeakLevel = max(self.atomicServePeakLevel, peak)
+            if (nowPeakTs - self.lastServePeakDispatchUptime) >= 0.060 {
+                self.lastServePeakDispatchUptime = nowPeakTs
+                shouldDispatchPeak = true
+            }
+            let publishedPeak = self.atomicServePeakLevel
+            if shouldDispatchPeak {
+                self.atomicServePeakLevel = 0.0
+            }
+            self.stateLock.unlock()
+            if shouldDispatchPeak {
+                DispatchQueue.main.async { [weak self] in
+                    self?.servePeakLevel = publishedPeak
+                }
             }
         }) { [weak self] error in
             DispatchQueue.main.async {
@@ -2118,6 +2135,10 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 self.statusMessage = "Internal Audio Sender Stopped"
                 self.servePeakLevel = 0.0
                 self.serveTxPps = 0
+                self.stateLock.lock()
+                self.atomicServePeakLevel = 0.0
+                self.lastServePeakDispatchUptime = 0
+                self.stateLock.unlock()
                 self.socketLock.lock()
                 self.closeSocket(&self.serveTxSocket)
                 self.socketLock.unlock()
@@ -3081,7 +3102,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.6"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.7"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

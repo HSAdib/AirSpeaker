@@ -214,8 +214,8 @@ bool NativeAudioEngine::openOboeStream() {
         int32_t targetStreamFrames = btActive
             ? std::max(burst * 3, 1920)
             : (perf == oboe::PerformanceMode::LowLatency
-                   ? std::max(burst * 2, 480)
-                   : std::max(burst * 3, 720));
+                   ? std::max(burst * 4, 960)
+                   : std::max(burst * 4, 1200));
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }
@@ -804,7 +804,7 @@ void NativeAudioEngine::setEqualizerBands(bool enabled, float b0, float b1, floa
         };
     }
 
-    const double preamp = (enabled && any_active && maxPosDb > 0.05f)
+    const double preamp = (any_active && maxPosDb > 0.05f)
         ? std::pow(10.0, -0.75 * static_cast<double>(maxPosDb) / 20.0)
         : 1.0;
 

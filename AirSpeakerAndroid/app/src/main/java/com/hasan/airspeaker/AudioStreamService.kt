@@ -214,10 +214,11 @@ class AudioStreamService : Service() {
     private var audioTrackInstance: AudioTrack? = null
     private var audioTrackThread: Thread? = null
     @Volatile private var audioTrackRunning = false
+    @Volatile private var oboeFallbackToAudioTrack: Boolean = false
     private val audioTrackRebuildRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun shouldUseAudioTrack(btConnected: Boolean = isBluetoothRouteActive): Boolean {
-        return btConnected || (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects
+        return btConnected || (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects || oboeFallbackToAudioTrack
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
@@ -281,7 +282,7 @@ class AudioStreamService : Service() {
 
                 val primePlayingTrackFifo: (AudioTrack, Boolean) -> Unit = { targetTrack, isBt ->
                     val primeShorts = ShortArray(framesPerBlock * 2)
-                    val primeBlocks = if (isBt) 3 else 1 // 30ms BT cushion inside 80ms FIFO; 10ms wired inside 40ms FIFO
+                    val primeBlocks = if (isBt) 4 else 2 // 40ms BT cushion inside 80ms FIFO; 20ms wired inside 40ms FIFO
                     for (p in 0 until primeBlocks) {
                         if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
                         val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
@@ -470,6 +471,7 @@ class AudioStreamService : Service() {
             .putBoolean("enable_audio_effects", fxEnabled)
             .apply()
         if (audioOutputEngine == engineName && enableAudioEffects == fxEnabled) return
+        oboeFallbackToAudioTrack = false
         audioOutputEngine = engineName
         enableAudioEffects = fxEnabled
         val lowLatency = (audioOutputEngine == "OBOE_LOW_LATENCY" && !enableAudioEffects)
@@ -774,6 +776,7 @@ class AudioStreamService : Service() {
         // Automatic fallback: if Oboe fails to open/start on this device, fall back cleanly to AudioTrack
         if (!started && !effectiveNeedTrack && AudioNative.isNativeLoaded) {
             Log.w(TAG, "Oboe nativeStart failed on port $port — falling back automatically to AudioTrack")
+            oboeFallbackToAudioTrack = true
             effectiveNeedTrack = true
             activeBackendLabel = if (btConnected) "BT • AudioTrack" else "AudioTrack (Fallback)"
             AudioNative.nativeSetUseExternalOutput(true)
@@ -818,6 +821,7 @@ class AudioStreamService : Service() {
     private fun stopAudioPlayer() {
         Log.d(TAG, "stopAudioPlayer entry")
         isStreaming = false
+        oboeFallbackToAudioTrack = false
         stopAudioTrackOutput()
         updateAudioEffects()
 

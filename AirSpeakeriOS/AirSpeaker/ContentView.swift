@@ -1257,7 +1257,7 @@ struct SettingsStudioTab: View {
     @State private var listenPortInput: String = ""
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.6"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.7"
     }
 
     var body: some View {
@@ -1364,7 +1364,7 @@ struct SettingsStudioTab: View {
                                 showUniversalEQSheet = true
                             }
                             .sheet(isPresented: $showUniversalEQSheet) {
-                                StudioEqualizerSheetView(title: "Universal Equalizer", config: $engine.universalEQ, engine: engine)
+                                StudioEqualizerSheetView(title: "Universal Equalizer", config: $engine.universalEQ, engine: engine, isUniversal: true)
                             }
                         }
 
@@ -1831,6 +1831,7 @@ struct StudioEqualizerSheetView: View {
     let title: String
     @Binding var config: StudioEQConfig
     @ObservedObject var engine: AirSpeakerEngine
+    var isUniversal: Bool = false
     @Environment(\.presentationMode) var presentationMode
     @State private var newPresetName: String = ""
 
@@ -1864,7 +1865,7 @@ struct StudioEqualizerSheetView: View {
                         }
                         .toggleStyle(SwitchToggleStyle(tint: M3.tertiary))
 
-                        if title == "UNIVERSAL EQUALIZER" {
+                        if isUniversal {
                             Toggle(isOn: $engine.universalApplyTx) {
                                 Text("Apply to Outbound (SERVE / HOST)")
                                     .font(.system(size: 10, design: .monospaced))

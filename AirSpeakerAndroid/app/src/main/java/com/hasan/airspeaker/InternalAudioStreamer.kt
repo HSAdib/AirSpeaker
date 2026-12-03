@@ -83,8 +83,9 @@ class InternalAudioStreamer {
                     )
                 }
             }
-            val nowActive = enabled && newCoeffs.any { it.active }
-            val preamp = if (nowActive && maxPosDb > 0.05f) 10.0.pow(-0.75 * maxPosDb.toDouble() / 20.0) else 1.0
+            val anyActive = newCoeffs.any { it.active }
+            val nowActive = enabled && anyActive
+            val preamp = if (anyActive && maxPosDb > 0.05f) 10.0.pow(-0.75 * maxPosDb.toDouble() / 20.0) else 1.0
             eqSnapshot = EqSnapshot(nowActive, preamp, newCoeffs)
         }
     }
@@ -225,8 +226,8 @@ class InternalAudioStreamer {
         var sequence: Long = 1
         var ppsCounter = 0
         var lastPpsTimeMs = SystemClock.elapsedRealtime()
-        var prevEqEnabled = false
-        val prevBandActive = BooleanArray(5)
+        eqMix = 0.0
+        limiterEnv = 0.0
         for (b in 0 until 5) {
             z1[b][0] = 0.0; z1[b][1] = 0.0
             z2[b][0] = 0.0; z2[b][1] = 0.0

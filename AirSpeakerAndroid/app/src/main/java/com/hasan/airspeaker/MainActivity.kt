@@ -1410,7 +1410,6 @@ class MainActivity : AppCompatActivity() {
                     ControlChannel.lastKnownPcName = server.hostname
                     userEditedPcIp = server.ip
                     ControlChannel.selectServer(server.ip, manual = true)
-                    AudioNative.safeSetAllowedSenderIp(server.ip, requireMatch = true)
                     (AudioStreamService.activeControlChannel ?: preStreamDiscoveryChannel)?.setActivePcIp(server.ip)
                     binding.etPcIp.setText(server.ip)
                     binding.etServeTargetIp.setText(server.ip)
@@ -1690,6 +1689,7 @@ class MainActivity : AppCompatActivity() {
                         syncAllTargetBufferSliders(80f)
                         AudioNative.safeSetTargetBufferMs(80f)
                         AudioNative.safeSetAutoMode(false)
+                        persistBufferPrefs("HIGH", 80f)
                     } finally {
                         suppressSync = false
                     }
@@ -1710,6 +1710,7 @@ class MainActivity : AppCompatActivity() {
                         syncAllTargetBufferSliders(20f)
                         AudioNative.safeSetTargetBufferMs(20f)
                         AudioNative.safeSetAutoMode(false)
+                        persistBufferPrefs("LOW", 20f)
                     } finally {
                         suppressSync = false
                     }
@@ -1730,6 +1731,7 @@ class MainActivity : AppCompatActivity() {
                         syncAllTargetBufferSliders(30f)
                         AudioNative.safeSetTargetBufferMs(30f)
                         AudioNative.safeSetAutoMode(true)
+                        persistBufferPrefs("AUTO", 30f)
                     } finally {
                         suppressSync = false
                     }
@@ -1867,6 +1869,7 @@ class MainActivity : AppCompatActivity() {
                 AudioNative.safeSetAutoMode(isAuto)
                 syncAllTargetBufferSliders(tMs.toFloat())
                 syncAllBufferModeRadioGroups(bMode)
+                persistBufferPrefs(bMode, tMs.toFloat())
             } finally {
                 suppressSync = false
             }

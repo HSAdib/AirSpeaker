@@ -463,6 +463,7 @@ class AudioReceiver:
         self.peak_level: float = 0.0
         self._frame_duration_ms: float = 5.0
         self._allowed_sender_ip: str = ""
+        self._allowed_sender_ips: set = set()
         self._require_allowed_sender: bool = False
 
     def _update_frame_duration_ms(self, decoded_pcm: bytes, channels: int = 2) -> float:
@@ -505,10 +506,16 @@ class AudioReceiver:
         self._volume_gain = max(0.0, min(2.0, val)) if math.isfinite(val) else 1.0
 
     def set_allowed_sender_ip(self, ip: str, require_match: bool = False) -> None:
-        clean = (ip or "").strip()
-        if clean in ("0.0.0.0", "255.255.255.255"):
-            clean = ""
-        self._allowed_sender_ip = clean
+        raw = (ip or "").strip()
+        seen = set()
+        ordered = []
+        for token in raw.split(","):
+            clean = token.strip()
+            if clean and clean not in ("0.0.0.0", "255.255.255.255") and clean not in seen:
+                seen.add(clean)
+                ordered.append(clean)
+        self._allowed_sender_ips = seen
+        self._allowed_sender_ip = ",".join(ordered)
         self._require_allowed_sender = bool(require_match)
 
     def get_allowed_sender_ip(self) -> str:
@@ -764,9 +771,9 @@ class AudioReceiver:
         while self._running:
             try:
                 data, addr = self._sock.recvfrom(4096)
-                allowed_ip = self._allowed_sender_ip
-                if allowed_ip:
-                    if addr[0] != allowed_ip:
+                allowed_ips = self._allowed_sender_ips
+                if allowed_ips:
+                    if addr[0] not in allowed_ips:
                         continue
                 elif self._require_allowed_sender:
                     continue

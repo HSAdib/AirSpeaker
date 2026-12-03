@@ -367,6 +367,7 @@ class UDPSender:
         self._frame_ms: int = 5
 
         self._sock: Optional[socket.socket] = None
+        self._sock_rebind_needed: bool = False
         self._thread: Optional[threading.Thread] = None
         self._running = False
         self._seq: int = 0
@@ -458,6 +459,7 @@ class UDPSender:
         if self._running:
             return
         self._tx_eq_dsp.reset()
+        self._sock_rebind_needed = False
         self._running = True
         with self._lock:
             target_ip = self._target_ip
@@ -482,17 +484,7 @@ class UDPSender:
             self._target_ip = target_ip
             self._target_port = target_port
             if self._running:
-                old_sock = self._sock
-                try:
-                    self._sock = self._create_sender_socket(target_ip)
-                except Exception:
-                    self._sock = old_sock
-                    old_sock = None
-                if old_sock is not None:
-                    try:
-                        old_sock.close()
-                    except Exception:
-                        pass
+                self._sock_rebind_needed = True
         logger.info("UDPSender target updated to %s:%d (was %s)", target_ip, target_port, old_ip)
 
     def set_codec_and_bitrate(self, codec: int, bitrate_bps: int, frame_ms: int) -> None:
@@ -629,7 +621,7 @@ class UDPSender:
             with self._lock:
                 frame_ms = self._frame_ms
             interval = frame_ms / 1000.0
-            silence_threshold = 0.085
+            silence_threshold = 0.060
             silence_frame = (
                 SILENCE_PCM_20MS if frame_ms == 20
                 else (SILENCE_PCM_10MS if frame_ms == 10 else SILENCE_PCM_5MS)
@@ -643,9 +635,18 @@ class UDPSender:
             last_bcast_calc = 0.0
 
             while self._running:
+                sock_to_close = None
                 with self._lock:
                     target_ip = self._target_ip
                     target_port = self._target_port
+                    if self._sock_rebind_needed:
+                        self._sock_rebind_needed = False
+                        old_sock = self._sock
+                        try:
+                            self._sock = self._create_sender_socket(target_ip)
+                            sock_to_close = old_sock
+                        except Exception:
+                            self._sock = old_sock
                     party_mode = self._party_mode
                     if party_mode and self._party_targets:
                         targets_snapshot = list(self._party_targets.items())
@@ -671,12 +672,18 @@ class UDPSender:
                     if self._frame_ms != frame_ms:
                         frame_ms = self._frame_ms
                         interval = frame_ms / 1000.0
-                        silence_threshold = 0.085
+                        silence_threshold = 0.060
                         silence_frame = (
                             SILENCE_PCM_20MS if frame_ms == 20
                             else (SILENCE_PCM_10MS if frame_ms == 10 else SILENCE_PCM_5MS)
                         )
                         next_tick = time.monotonic()
+
+                if sock_to_close is not None:
+                    try:
+                        sock_to_close.close()
+                    except Exception:
+                        pass
 
                 if not targets_snapshot or sock is None:
                     time.sleep(0.010)
@@ -717,21 +724,17 @@ class UDPSender:
                             if getattr(exc, "errno", None) in (9, 10038):
                                 logger.warning("UDP socket invalidated (%s), recreating socket", exc)
                                 try:
+                                    old_sock = None
                                     with self._lock:
-                                        if self._sock:
-                                            try:
-                                                self._sock.close()
-                                            except Exception:
-                                                pass
-                                        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                                        _disable_win_udp_connreset(self._sock)
-                                        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
-                                        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                                        old_sock = self._sock
+                                        self._sock = self._create_sender_socket(target_ip)
+                                        self._sock_rebind_needed = False
+                                        sock = self._sock
+                                    if old_sock is not None:
                                         try:
-                                            self._sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, 0xB8)
+                                            old_sock.close()
                                         except Exception:
                                             pass
-                                        sock = self._sock
                                     sock.sendto(packet, (t_ip, t_port))
                                     sent_any = True
                                 except Exception as retry_exc:
@@ -756,24 +759,26 @@ class UDPSender:
                     pps_window_start = now_stat
 
                 if frame is not None:
-                    if waited_on_empty:
-                        next_tick = now + interval
-                    else:
-                        next_tick += interval
                     now_after = time.monotonic()
                     q_depth = self._audio_queue.qsize()
-                    if q_depth >= 8:
-                        next_tick -= interval * 0.18
-                    elif q_depth >= 4:
-                        next_tick -= interval * 0.10
-                    elif q_depth >= 3:
-                        next_tick -= interval * 0.04
-                    elif q_depth == 0 and next_tick < now_after:
-                        next_tick = now_after
+                    if q_depth >= 12:
+                        # Prevent AudioQueue(maxsize=24) overflow with bounded 2.5x catch-up pacing
+                        next_tick = now_after + (interval * 0.40)
+                    else:
+                        if waited_on_empty and (now_after - next_tick) > (interval * 0.5):
+                            next_tick = now_after + interval
+                        else:
+                            next_tick += interval
+                        if q_depth >= 6:
+                            next_tick -= interval * 0.50
+                        elif q_depth >= 3:
+                            next_tick -= interval * 0.25
+                        elif q_depth >= 2:
+                            next_tick -= interval * 0.10
                     sleep_time = next_tick - now_after
                     if sleep_time > 0.0003:
                         sleeper.sleep(sleep_time)
-                    elif sleep_time < -(interval * 2.0):
+                    elif sleep_time < -(interval * 3.0):
                         next_tick = now_after
         finally:
             sleeper.close()

@@ -585,7 +585,7 @@ class AudioCapture:
             out_info = self._pa.get_device_info_by_index(render_idx) if render_idx is not None else self._pa.get_default_output_device_info()
             out_rate = int(out_info.get("defaultSampleRate", TARGET_RATE))
             out_ch = min(2, max(1, int(out_info.get("maxOutputChannels", 2))))
-            out_frames = max(480, (out_rate * 100) // 1000)
+            out_frames = max(240, (out_rate * 10) // 1000)
             zero_bytes = b"\x00" * (out_frames * out_ch * 4)
 
             def _silent_cb(in_data, frame_count, time_info, status):
@@ -740,6 +740,21 @@ class AudioCapture:
             if not self._running:
                 break
 
+            now_diag = time.monotonic()
+            if (now_diag - self._last_diag_time) >= 2.0 and self._in_format is not None:
+                self._last_diag_time = now_diag
+                chunk_bytes = ((TARGET_RATE * self._frame_ms) // 1000) * TARGET_CHANNELS * 2
+                logger.info(
+                    "Capture diagnostic: format=%s(%s) rate=%d channels=%d frame_bytes=%d peak=%.3f queue_size=%d",
+                    sample_format_name(self._in_format),
+                    self._in_format,
+                    self._in_rate,
+                    self._in_channels,
+                    chunk_bytes,
+                    self.peak_level,
+                    self._output_queue.qsize(),
+                )
+
             if _IS_LINUX and shutil.which("parec"):
                 if self._parec_proc is None or self._parec_proc.poll() is not None:
                     with self._lock:
@@ -871,21 +886,6 @@ class AudioCapture:
 
             for chunk in chunks_to_send:
                 self._enqueue_frame(chunk)
-
-            # Periodic diagnostic log (every ~2s)
-            now = time.monotonic()
-            if now - self._last_diag_time >= 2.0:
-                self._last_diag_time = now
-                logger.info(
-                    "Capture diagnostic: format=%s(%s) rate=%d channels=%d frame_bytes=%d peak=%.3f queue_size=%d",
-                    sample_format_name(self._in_format),
-                    self._in_format,
-                    self._in_rate,
-                    self._in_channels,
-                    chunk_bytes,
-                    self.peak_level,
-                    self._output_queue.qsize(),
-                )
         except Exception as exc:
             logger.error("Audio callback error: %s", exc)
         return (None, pyaudio.paContinue)

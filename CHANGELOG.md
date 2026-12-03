@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.7] - 2026-12-03
+
+### Fixed
+- **EQ Disable Preamp Smooth Fade-Out (`native_audio.cpp`, `InternalAudioStreamer.kt`, `AirSpeakerEngine.swift`)**: Preserved headroom preamp attenuation across the 12 ms wet fade-out when toggling a boosted EQ OFF, preventing `+9 dB` limiter pops; also reset capture loop EQ state in `InternalAudioStreamer`.
+- **Android Wired 40 ms Buffering, Underrun Recovery, Prefs & Oboe Fallback (`jitter_buffer.cpp`, `AudioStreamService.kt`, `MainActivity.kt`)**:
+  - Added `mRecoveringFromUnderrun` (`applyZeroFadeIn`) to fade smoothly from zero after a real empty-ring underrun rather than blending stale `mLastValidFrame` samples, raised the wired `Auto / 40 ms` ring floor to `1440` frames (`30 ms`), and doubled initial `AudioTrack` FIFO priming (`20 ms` wired / `40 ms` Bluetooth).
+  - Preserved `server.allIps` multi-adapter whitelisting in `renderDiscoveredServerButtons()`, persisted buffer preferences on Sound Mode preset changes, and retained Oboe-to-`AudioTrack` fallback across route changes.
+- **PC Socket Lifecycle, Virtual Speaker Volume, Capture & Pacing (`network.py`, `audio_capture.py`, `audio_output.py`, `ui.py`)**:
+  - Eliminated cross-thread `UDPSender` socket close races by moving target socket rebinds onto `UDPSender._run()` and preserved `/24` adapter binding on socket recovery; capped `q_depth >= 12` catch-up pacing to `0.40 * interval`.
+  - Moved periodic diagnostic logging out of the real-time WASAPI audio callback into `AudioCapture._watchdog_loop()`.
+  - Prevented OS volume pollers from blasting `100%` volume after virtual speaker initialization, kept `UDPSender` transmit gain at unity during `CONFIG_SYNC`, applied `sync_os_vol` RX flooring, and added comma-separated multi-IP whitelisting in `AudioReceiver`.
+- **iOS Universal EQ Sheet, Clock Consistency & Peak Throttling (`ContentView.swift`, `AirSpeakerEngine.swift`)**: Exposed Universal EQ routing toggles via `isUniversal`, unified `runAudioRxLoop()` onto monotonic `systemUptime`, and throttled `servePeakLevel` main-thread dispatches to `60 ms`.
+
 ## [1.5.6] - 2026-12-03
 
 ### Fixed

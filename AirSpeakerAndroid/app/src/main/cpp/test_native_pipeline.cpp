@@ -725,10 +725,10 @@ void testOutOfOrderRecovery() {
     }
     jb.processPacketsForTest();
 
-    // High-water mark (lowWater 960 + 1 callback 240 = 1200 frames) must leave remaining packets in mPacketMap
-    TEST_ASSERT(jb.getRingOccupiedFramesForTest() <= 1200,
+    // High-water mark (lowWater 1440 + 1 callback 240 = 1680 frames) must leave remaining packets in mPacketMap
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() <= 1680,
            "Ring buffer exceeded high-water cap; eager draining has regressed!");
-    TEST_ASSERT(jb.getPacketMapSizeForTest() >= 3,
+    TEST_ASSERT(jb.getPacketMapSizeForTest() >= 1,
            "Jitter cushion must stay inside mPacketMap for reordering");
 
     // Push seq 8 and seq 10 (skipping seq 9 temporarily)
@@ -1170,7 +1170,7 @@ void testAutoModeScalesRingBufferAfterUnderrun() {
     }
     jb.processPacketsForTest();
     const size_t initialOccupied = jb.getRingOccupiedFramesForTest();
-    TEST_ASSERT(initialOccupied == 1200, "At 40ms baseline, wired Auto ring fills to 25ms high-water (1200 frames)");
+    TEST_ASSERT(initialOccupied == 1680, "At 40ms baseline, wired Auto ring fills to 35ms high-water (1680 frames)");
 
     // Trigger a PCM ring underrun so Auto target adapts from 40ms -> 50ms (> 45ms)
     std::vector<int16_t> pcm;
@@ -1401,6 +1401,51 @@ void testManual10msNoReorderStallAndTightBuffer() {
     TEST_PASS("testManual10msNoReorderStallAndTightBuffer");
 }
 
+void testUnderrunRecoveryFadesFromZeroWithoutStepClick() {
+    JitterBuffer jb;
+    jb.setBluetoothMode(false);
+    jb.setAutoMode(true);
+    jb.setTargetBufferMs(40.0f);
+
+    // Feed 8 x 5ms packets (seq 0..7) at loud constant amplitude (+20000) so prebuffering completes
+    // and leaves seq 0..6 in PcmRingBuffer (1680 frames) with seq 7 waiting in mPacketMap.
+    for (uint32_t seq = 0; seq < 8; ++seq) {
+        auto pkt = makeTaggedPcmPacket(seq, 20000);
+        jb.pushPacket(pkt.data(), pkt.size());
+    }
+    jb.processPacketsForTest();
+    const size_t initialOccupied = jb.getRingOccupiedFramesForTest();
+    TEST_ASSERT(initialOccupied == 1680, "Expected 1680 prebuffered frames in wired Auto 40ms");
+
+    // Drain ring completely AND force a 240-frame hardware underrun (zero-filled output)
+    std::vector<int16_t> pcm;
+    const size_t got = pullFrames(jb, pcm, initialOccupied + 240);
+    TEST_ASSERT(got == initialOccupied, "Expected short read equal to occupied ring frames");
+    TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 240, "Expected 240 recorded underrun frames");
+
+    // Push seq 8 and decode after underrun: first recovered frame (seq 7) must fade smoothly
+    // from 0.0f over 128 frames instead of blending stale +20000 mLastValidFrame step click.
+    auto pkt8 = makeTaggedPcmPacket(8, 20000);
+    jb.pushPacket(pkt8.data(), pkt8.size());
+    jb.processPacketsForTest();
+
+    std::vector<int16_t> recFirst;
+    TEST_ASSERT(pullFrames(jb, recFirst, 240) == 240, "Must read full 240-frame recovered packet");
+    TEST_ASSERT(recFirst[0] > 0 && recFirst[0] < 300,
+                "First recovered sample must ramp smoothly from 0 without a +20000 step click");
+    TEST_ASSERT(recFirst[64 * kJbChannels] > recFirst[0] && recFirst[64 * kJbChannels] < 15000,
+                "Underrun fade-in must ramp monotonically near midpoint");
+    TEST_ASSERT(recFirst[127 * kJbChannels] == 20000,
+                "Underrun fade-in must reach full +20000 amplitude by frame 127");
+
+    // Subsequent packet (seq 8) must play at full unattenuated +20000 amplitude
+    std::vector<int16_t> recNext;
+    TEST_ASSERT(pullFrames(jb, recNext, 240) == 240, "Must read seq 8 after recovery");
+    TEST_ASSERT(recNext[0] == 20000, "Post-recovery frames must not remain attenuated");
+
+    TEST_PASS("testUnderrunRecoveryFadesFromZeroWithoutStepClick");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -1419,6 +1464,7 @@ void runJitterBufferTests() {
     testManual80msScalesRingBuffer();
     testPrebufferGateNoIdleUnderrunsAndFullRing();
     testManual10msNoReorderStallAndTightBuffer();
+    testUnderrunRecoveryFadesFromZeroWithoutStepClick();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else
@@ -1592,14 +1638,19 @@ void test_v131_eq_44100_headroom_and_bt_burst() {
         int16_t maxAbsOut = 0;
         int16_t prevL = 0;
         int16_t maxStepOnToggle = 0;
+        double steadyActivePeak = 0.0;
+        double fadeOutPreLimPeak = 0.0;
 
         for (int n = 0; n < 2400; ++n) {
-            double mixTarget = (n < 1600) ? 1.0 : 0.0; // Toggle EQ off mid-stream at n=1600
+            const bool eqUserEnabled = (n < 1600); // Toggle EQ off mid-stream at n=1600
+            const double mixTarget = eqUserEnabled ? 1.0 : 0.0;
             eqMix = (eqMix < mixTarget) ? std::min(mixTarget, eqMix + mixStep) : std::max(mixTarget, eqMix - mixStep);
+            // Match setEqualizerBands(): keep preamp gated on any_active (not eqUserEnabled) through wet fade-out
+            const double effectivePreamp = (maxPosDb > 0.05) ? preamp : 1.0;
             double sIn = std::sin(2.0 * PI * 60.0 * n / sr) * 0.95;
             double proc[2] = {0.0, 0.0};
             for (int ch = 0; ch < 2; ++ch) {
-                double x = sIn * preamp;
+                double x = sIn * effectivePreamp;
                 for (int b = 0; b < 5; ++b) {
                     double y = c[b].b0 * x + z1[b][ch];
                     double nz1 = c[b].b1 * x - c[b].a1 * y + z2[b][ch];
@@ -1610,6 +1661,11 @@ void test_v131_eq_44100_headroom_and_bt_burst() {
                 proc[ch] = (1.0 - eqMix) * sIn + eqMix * x;
             }
             double peak = std::max(std::abs(proc[0]), std::abs(proc[1]));
+            if (n >= 1000 && n < 1600) {
+                steadyActivePeak = std::max(steadyActivePeak, peak);
+            } else if (n >= 1600 && eqMix > 0.0001) {
+                fadeOutPreLimPeak = std::max(fadeOutPreLimPeak, peak);
+            }
             env = (peak > env) ? (attCoeff * env + (1.0 - attCoeff) * peak) : (relCoeff * env + (1.0 - relCoeff) * peak);
             double limGain = (env > limThresh) ? (limThresh / env) : 1.0;
             int16_t outL = static_cast<int16_t>(std::clamp(proc[0] * limGain, -1.0, 1.0) * 32767.0);
@@ -1621,6 +1677,8 @@ void test_v131_eq_44100_headroom_and_bt_burst() {
         }
         TEST_ASSERT(maxAbsOut > 1000 && maxAbsOut <= 32767, "Bounded non-clipping EQ output");
         TEST_ASSERT(maxStepOnToggle < 4000, "Zero click on smooth wet/dry EQ toggle");
+        TEST_ASSERT(fadeOutPreLimPeak <= steadyActivePeak + 0.05,
+                    "Disabling +12 dB EQ must retain preamp through 12ms fade-out without +9 dB pop");
     }
 
     // Bluetooth large-burst + external AudioTrack read pattern (zero underruns after prebuffer)

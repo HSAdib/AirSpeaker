@@ -3,7 +3,7 @@ version.py — Application version and GitHub repository identifiers.
 """
 
 GITHUB_REPO = "HSAdib/AirSpeaker"
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.7"
 BUILD_SHA = "dev"
 
 try:

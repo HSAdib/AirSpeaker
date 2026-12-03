@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.5.6")
+        self.assertEqual(version.APP_VERSION, "1.5.7")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):
@@ -2594,6 +2594,260 @@ class RegressionFixesTest(unittest.TestCase):
             stop_ev.set()
             rx_sock.close()
             t_rx.join(timeout=1.0)
+
+    def test_udp_sender_high_backlog_catchup_bounded(self):
+        import statistics
+        import threading
+        import network
+        from protocol import SILENCE_PCM_5MS, CODEC_PCM16
+
+        q = network.AudioQueue()
+        rx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rx_sock.bind(("127.0.0.1", 0))
+        rx_sock.settimeout(0.5)
+        port = rx_sock.getsockname()[1]
+
+        arrivals = []
+        stop_ev = threading.Event()
+
+        def _recv_loop():
+            while not stop_ev.is_set():
+                try:
+                    data, _ = rx_sock.recvfrom(4096)
+                    if data:
+                        arrivals.append(time.perf_counter())
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+        t_rx = threading.Thread(target=_recv_loop, daemon=True)
+        t_rx.start()
+
+        sender = network.UDPSender(audio_queue=q)
+        sender.configure(target_ip="127.0.0.1", target_port=port, codec=CODEC_PCM16, frame_ms=5)
+
+        # Pre-load 20 frames (q_depth >= 12) to exercise bounded 2.5x catch-up pacing (0.40 * interval)
+        for _ in range(20):
+            q.put(SILENCE_PCM_5MS)
+        self.assertEqual(q.capture_overflow_drops, 0)
+
+        sender.start()
+        try:
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and len(arrivals) < 20:
+                time.sleep(0.005)
+
+            self.assertEqual(q.capture_overflow_drops, 0)
+            self.assertGreaterEqual(len(arrivals), 20)
+
+            # First 8 arrivals occur while q_depth >= 12; must be paced (~2.0ms), not dumped at 0ms
+            high_q_deltas_ms = [
+                (arrivals[i] - arrivals[i - 1]) * 1000.0
+                for i in range(1, 8)
+            ]
+            median_ms = statistics.median(high_q_deltas_ms)
+            self.assertGreaterEqual(
+                median_ms, 1.5, f"q_depth>=12 burst dumped too fast: median delta {median_ms:.2f}ms < 1.5ms"
+            )
+            self.assertLessEqual(
+                median_ms, 3.5, f"q_depth>=12 catch-up too slow: median delta {median_ms:.2f}ms > 3.5ms"
+            )
+        finally:
+            sender.stop()
+            stop_ev.set()
+            rx_sock.close()
+            t_rx.join(timeout=1.0)
+
+    def test_udp_sender_update_target_rebinds_safely_on_sender_thread(self):
+        import threading
+        import network
+        from protocol import SILENCE_PCM_5MS, CODEC_PCM16
+
+        q = network.AudioQueue()
+        rx1 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rx1.bind(("127.0.0.1", 0))
+        rx1.settimeout(0.2)
+        p1 = rx1.getsockname()[1]
+
+        rx2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rx2.bind(("127.0.0.1", 0))
+        rx2.settimeout(0.2)
+        p2 = rx2.getsockname()[1]
+
+        recv1, recv2 = [], []
+        stop_ev = threading.Event()
+
+        def _drain(sock, bucket):
+            while not stop_ev.is_set():
+                try:
+                    data, _ = sock.recvfrom(4096)
+                    if data:
+                        bucket.append(data)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+        t1 = threading.Thread(target=_drain, args=(rx1, recv1), daemon=True)
+        t2 = threading.Thread(target=_drain, args=(rx2, recv2), daemon=True)
+        t1.start()
+        t2.start()
+
+        sender = network.UDPSender(audio_queue=q)
+        sender.configure(target_ip="127.0.0.1", target_port=p1, codec=CODEC_PCM16, frame_ms=5)
+        sender.start()
+        try:
+            for _ in range(10):
+                q.put(SILENCE_PCM_5MS)
+                time.sleep(0.005)
+            # Trigger update_target from caller thread repeatedly while sender thread is active
+            sender.update_target("127.0.0.1", p2)
+            for _ in range(15):
+                q.put(SILENCE_PCM_5MS)
+                time.sleep(0.005)
+
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and (len(recv1) == 0 or len(recv2) < 10):
+                time.sleep(0.01)
+
+            self.assertGreater(len(recv1), 0, "Expected packets on initial target port")
+            self.assertGreaterEqual(len(recv2), 10, "Expected rebound socket on sender thread to deliver to p2")
+            self.assertFalse(sender._sock_rebind_needed)
+        finally:
+            sender.stop()
+            stop_ev.set()
+            rx1.close()
+            rx2.close()
+            t1.join(timeout=1.0)
+            t2.join(timeout=1.0)
+
+    def test_audio_receiver_multi_ip_whitelist_and_ui_sync(self):
+        from unittest.mock import MagicMock, patch
+        import audio_output
+        import ui
+        from protocol import build_silence_packet
+
+        s_tmp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s_tmp.bind(("", 0))
+        test_port = s_tmp.getsockname()[1]
+        s_tmp.close()
+
+        rx = audio_output.AudioReceiver(port=test_port)
+        rx._open_audio_sink = lambda: True
+        rx._close_audio_sink = lambda: None
+        self.assertTrue(rx.start())
+        tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            time.sleep(0.05)
+            rx.set_allowed_sender_ip("10.0.0.2, 127.0.0.1", require_match=True)
+            self.assertEqual(rx.get_allowed_sender_ip(), "10.0.0.2,127.0.0.1")
+            for seq in range(1, 6):
+                tx.sendto(build_silence_packet(seq=seq), ("127.0.0.1", test_port))
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and rx._rx_packets < 5:
+                time.sleep(0.01)
+            self.assertEqual(rx._rx_packets, 5)
+
+            rx.set_allowed_sender_ip("10.0.0.2, 10.0.0.3", require_match=True)
+            for seq in range(6, 11):
+                tx.sendto(build_silence_packet(seq=seq), ("127.0.0.1", test_port))
+            time.sleep(0.06)
+            self.assertEqual(rx._rx_packets, 5, "Unlisted IP must be rejected even with comma-separated whitelist")
+        finally:
+            tx.close()
+            rx.stop()
+
+        # Verify ui._register_discovered_server + _select_play_server forwards merged all_ips
+        app = self._make_mock_ui_app()
+        app._discovered_servers = {}
+        app._phone_receiver = MagicMock()
+        app._control_listener = MagicMock()
+        app._get_local_adapter_ips = MagicMock(return_value=set())
+        app._get_play_allowed_ips = lambda ip: ui.AirSpeakerApp._get_play_allowed_ips(app, ip)
+        app._get_pc_listen_port = MagicMock(return_value=5004)
+        app.play_server_status_var = MagicMock()
+        ui.AirSpeakerApp._register_discovered_server(
+            app, "10.0.0.2", "OtherPC", 5004, True, "pc", extra_ips=["192.168.1.50"]
+        )
+        self.assertEqual(app._discovered_servers["10.0.0.2"]["all_ips"], ["10.0.0.2", "192.168.1.50"])
+        ui.AirSpeakerApp._select_play_server(app, "10.0.0.2", "OtherPC", manual=True)
+        app._phone_receiver.set_allowed_sender_ip.assert_called_with("10.0.0.2,192.168.1.50", require_match=True)
+
+    def test_virtual_speaker_volume_no_blast_and_config_sync_tx_unity(self):
+        from unittest.mock import MagicMock, patch
+        import ui
+
+        # 1. _on_use_virtual_speaker_toggled updates _last_os_vol=1.0 so poller does not push 100%
+        app = self._make_mock_ui_app()
+        app._normal_streaming = True
+        app._last_os_vol = 0.25
+        app._last_os_mute = True
+        app.muted_var = MagicMock()
+        app.muted_var.get.return_value = False
+        app.mute_btn = MagicMock()
+        app.volume_gain_var = MagicMock()
+        app.gain_val_label = MagicMock()
+        with patch.object(ui.VirtualOutputRouter, "activate_virtual_output", return_value=True), \
+             patch.object(ui, "set_system_volume_and_mute") as mock_set_vol, \
+             patch.object(ui.time, "sleep"):
+            ui.AirSpeakerApp._on_use_virtual_speaker_toggled(app)
+            mock_set_vol.assert_called_once_with(1.0, False)
+            self.assertEqual(app._last_os_vol, 1.0)
+            self.assertIs(app._last_os_mute, False)
+            ui.AirSpeakerApp._apply_os_volume_state(app, (1.0, False))
+            app._on_local_setting_changed.assert_not_called()
+
+        # 2. _start_streaming updates _last_os_vol=1.0 right after set_system_volume_and_mute(1.0, False)
+        s_app = self._make_mock_ui_app()
+        s_app._last_os_vol = 0.20
+        s_app._last_os_mute = True
+        s_app._party_join_receiver = None
+        s_app._udp_sender = MagicMock()
+        s_app._audio_capture = MagicMock()
+        s_app._control_listener = MagicMock()
+        s_app.ip_var = MagicMock()
+        s_app.ip_var.get.return_value = "192.168.1.10"
+        s_app._sanitize_ip_and_port.return_value = ("192.168.1.10", 5004)
+        s_app.codec_var.get.return_value = 0
+        s_app.bitrate_var.get.return_value = "192"
+        s_app.frame_ms_var.get.return_value = "5"
+        s_app._play_active = False
+        with patch.object(ui, "has_airspeaker_virtual_speaker", return_value=True), \
+             patch.object(ui.VirtualOutputRouter, "activate_virtual_output", return_value=True), \
+             patch.object(ui, "set_system_volume_and_mute") as mock_set_vol, \
+             patch.object(ui.time, "sleep"):
+            ui.AirSpeakerApp._start_streaming(s_app, as_party=False)
+            mock_set_vol.assert_called_once_with(1.0, False)
+            self.assertEqual(s_app._last_os_vol, 1.0)
+            self.assertIs(s_app._last_os_mute, False)
+
+        # 3. _apply_incoming_config keeps UDPSender gain at unity and floors RX gain when sync_os_vol is ON
+        c_app = self._make_mock_ui_app()
+        c_app._party_joined_active = False
+        c_app._play_active = False
+        c_app._play_selected_server_ip = ""
+        c_app._manual_ip_override = None
+        c_app.ip_var = MagicMock()
+        c_app.ip_var.get.return_value = "192.168.1.99"
+        c_app._check_target_server_ownership = MagicMock(return_value=(True, False))
+        c_app._is_active_tx_target = MagicMock(return_value=True)
+        c_app._seen_sync_ids = []
+        c_app._last_applied_rev_by_session = {}
+        c_app._config_rev = 0
+        c_app._is_dragging_slider = False
+        c_app._last_local_slider_time = 0.0
+        c_app.sync_os_vol_var = MagicMock()
+        c_app.sync_os_vol_var.get.return_value = True
+        c_app._udp_sender = MagicMock()
+        c_app._phone_receiver = MagicMock()
+        c_app._party_join_receiver = MagicMock()
+        ui.AirSpeakerApp._apply_incoming_config(
+            c_app, {"_sender_ip": "192.168.1.99", "volume_gain": 0.4, "rev": 5}
+        )
+        c_app._udp_sender.set_volume_gain.assert_not_called()
+        c_app._phone_receiver.set_volume_gain.assert_called_once_with(1.0)
+        c_app._party_join_receiver.set_volume_gain.assert_called_once_with(1.0)
 
 
 def main() -> None:

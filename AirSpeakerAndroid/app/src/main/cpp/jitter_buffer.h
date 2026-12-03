@@ -188,6 +188,7 @@ private:
     int mLastFrameSamplesPerCh{240};
     int mConsecutiveLosses{0};
     bool mCrossfadeNextFrame{false};
+    bool mRecoveringFromUnderrun{false};
     uint64_t mLastObservedRingUnderrunFrames{0};
     bool mHasMissingSeqTracked{false};
     uint64_t mMissingSeqTracked{0};

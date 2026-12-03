@@ -24,6 +24,17 @@ static inline void applyStartupRamp(int16_t* decodedBuf, int totalFrames) {
     }
 }
 
+static inline void applyZeroFadeIn(int16_t* decodedBuf, int totalFrames) {
+    const int fadeFrames = std::min(128, totalFrames);
+    for (int f = 0; f < fadeFrames; ++f) {
+        const float alpha = static_cast<float>(f + 1) / static_cast<float>(fadeFrames);
+        for (int ch = 0; ch < 2; ++ch) {
+            const size_t idx = static_cast<size_t>(f * 2 + ch);
+            decodedBuf[idx] = static_cast<int16_t>(decodedBuf[idx] * alpha);
+        }
+    }
+}
+
 JitterBuffer::JitterBuffer() {
     auto now = std::chrono::steady_clock::now();
     int64_t nowMs = getNowMs();
@@ -93,6 +104,7 @@ void JitterBuffer::reset() {
     mExpectedSeq = 0;
     mConsecutiveLosses = 0;
     mCrossfadeNextFrame = false;
+    mRecoveringFromUnderrun = false;
     mLastObservedRingUnderrunFrames = 0;
     mHasMissingSeqTracked = false;
     mMissingSeqTracked = 0;
@@ -265,20 +277,6 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
     }
     adaptTargetBuffer();
 
-    uint64_t curRingUnderruns = mPcmRingBuffer.underrunFrames();
-    if (!mIsPrebuffering && mHasPlayedAudio && curRingUnderruns > mLastObservedRingUnderrunFrames) {
-        mLastObservedRingUnderrunFrames = curRingUnderruns;
-        mCrossfadeNextFrame = true;
-        if (autoMode) {
-            auto nowTp = std::chrono::steady_clock::now();
-            auto sinceLastBumpMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowTp - mLastUnderrunAdaptTime).count();
-            if (sinceLastBumpMs >= 400) {
-                mLocalTargetBufferMs = std::min(160.0f, mLocalTargetBufferMs + 10.0f);
-                mLastUnderrunAdaptTime = nowTp;
-            }
-        }
-    }
-
     const size_t initialSampleRate = (mSampleRate.load(std::memory_order_relaxed) > 0)
         ? static_cast<size_t>(mSampleRate.load(std::memory_order_relaxed))
         : 48000;
@@ -302,7 +300,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             );
             size_t desiredRing = (target < 25.0f)
                 ? static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.70) / 1000.0))
-                : static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.65) / 1000.0));
+                : static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.80) / 1000.0));
             const size_t routeFloor = btMode
                 ? std::max(callbackFloor, obsFrames * 2)
                 : ((target >= 25.0f) ? std::max<size_t>(960, std::max(callbackFloor, obsFrames * 2)) : callbackFloor);
@@ -328,7 +326,8 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         float target = std::clamp(std::max(mLocalTargetBufferMs, 40.0f), 10.0f, 200.0f);
         size_t lw;
         if (target <= 42.0f) {
-            lw = std::clamp<size_t>(std::max({callbackFloor, obsFrames * 2, static_cast<size_t>(960)}), 960, 6144);
+            const size_t minWiredFrames = (target >= 35.0f) ? 1440 : 960;
+            lw = std::clamp<size_t>(std::max({callbackFloor, obsFrames * 2, minWiredFrames}), minWiredFrames, 6144);
         } else {
             size_t scaledRing = static_cast<size_t>(
                 std::llround((static_cast<double>(sr) * std::min<double>(target * 0.65, 110.0)) / 1000.0)
@@ -344,6 +343,22 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         autoMode ? initialEffectiveTarget : std::clamp(configured, 10.0f, 200.0f),
         std::memory_order_relaxed
     );
+
+    uint64_t curRingUnderruns = mPcmRingBuffer.underrunFrames();
+    if (!mIsPrebuffering && mHasPlayedAudio && curRingUnderruns > mLastObservedRingUnderrunFrames) {
+        mLastObservedRingUnderrunFrames = curRingUnderruns;
+        if (mPcmRingBuffer.getOccupiedFrames() == 0) {
+            mRecoveringFromUnderrun = true;
+        }
+        if (autoMode) {
+            auto nowTp = std::chrono::steady_clock::now();
+            auto sinceLastBumpMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowTp - mLastUnderrunAdaptTime).count();
+            if (sinceLastBumpMs >= 400) {
+                mLocalTargetBufferMs = std::min(160.0f, mLocalTargetBufferMs + 10.0f);
+                mLastUnderrunAdaptTime = nowTp;
+            }
+        }
+    }
 
     if (mRouteResyncPending.exchange(false, std::memory_order_acq_rel) && mHasStarted) {
         mCrossfadeNextFrame = true;
@@ -389,6 +404,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         mPlayingAudio.store(false, std::memory_order_release);
         mHasPlayedAudio = false;
         mCrossfadeNextFrame = false;
+        mRecoveringFromUnderrun = false;
         mHasMissingSeqTracked = false;
         mMissingSeqTracked = 0;
         mMissingSeqStartMs = 0;
@@ -684,8 +700,11 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 }
             }
 
-            // Stereo-coherent crossfade on recovery from loss or drift trim
-            if ((mConsecutiveLosses > 0 || mCrossfadeNextFrame) && total_frames > 0 && !mLastValidFrame.empty()) {
+            // Fade smoothly from 0 after ring underrun (hardware output was zero-filled);
+            // otherwise stereo-coherent crossfade from mLastValidFrame on packet loss/drift trim.
+            if (mRecoveringFromUnderrun && total_frames > 0) {
+                applyZeroFadeIn(decoded_buf, total_frames);
+            } else if ((mConsecutiveLosses > 0 || mCrossfadeNextFrame) && total_frames > 0 && !mLastValidFrame.empty()) {
                 int fade_frames = std::min({128, total_frames, static_cast<int>(mLastValidFrame.size() / 2)});
                 if (fade_frames > 0) {
                     size_t tailOffset = mLastValidFrame.size() - static_cast<size_t>(fade_frames * 2);
@@ -700,6 +719,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                     }
                 }
             }
+            mRecoveringFromUnderrun = false;
             mCrossfadeNextFrame = false;
 
             if (gentleTimeCompress && total_frames >= 120) {
@@ -755,7 +775,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 ? 0
                 : (btMode
                       ? 30
-                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.40f)), 8, 20));
+                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.25f)), 5, 10));
             const uint64_t maxAheadSpan = std::clamp<uint64_t>(
                 static_cast<uint64_t>(std::llround((operationalTargetMs * 0.35f) / pktDurMs)),
                 2,
@@ -804,7 +824,11 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             }
 
             if (total_frames > 0) {
-                if (!mPlayingAudio.load(std::memory_order_relaxed) && mPcmRingBuffer.getOccupiedFrames() == 0) {
+                if (mRecoveringFromUnderrun) {
+                    applyZeroFadeIn(decoded_buf, total_frames);
+                    mRecoveringFromUnderrun = false;
+                    mCrossfadeNextFrame = false;
+                } else if (!mPlayingAudio.load(std::memory_order_relaxed) && mPcmRingBuffer.getOccupiedFrames() == 0) {
                     applyStartupRamp(decoded_buf, total_frames);
                 }
                 mLastValidFrame.assign(decoded_buf, decoded_buf + total_frames * 2);
@@ -826,7 +850,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
         }
     }
     if (!mIsPrebuffering && !mPlayingAudio.load(std::memory_order_relaxed) &&
-        mPcmRingBuffer.getOccupiedFrames() >= std::min(lowWaterFrames, static_cast<size_t>(480))) {
+        mPcmRingBuffer.getOccupiedFrames() >= lowWaterFrames) {
         mPlayingAudio.store(true, std::memory_order_release);
     }
     return decodedAny;
