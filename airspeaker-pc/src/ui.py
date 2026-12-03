@@ -4300,7 +4300,10 @@ class AirSpeakerApp:
                         if targeted_us or (self._manual_ip_override is not None and sender_ip == self._manual_ip_override):
                             self._last_phone_seen_time = time.monotonic()
                         if self._play_active and self._play_selected_server_ip:
-                            if sender_ip and sender_ip != self._play_selected_server_ip:
+                            allowed_play_ips = {
+                                ip.strip() for ip in self._get_play_allowed_ips(self._play_selected_server_ip).split(",") if ip.strip()
+                            }
+                            if sender_ip and sender_ip not in allowed_play_ips:
                                 continue
                         if sender_ip:
                             self._peer_last_seen[sender_ip] = time.monotonic()

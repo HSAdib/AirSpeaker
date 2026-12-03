@@ -389,7 +389,7 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
 
         if (mAudioEqEnabled || mAudioEqMix > 0.0001 || (applyGain && gain > 1.0f)) {
             const double dGain = static_cast<double>(gain);
-            const bool needLimiter = mAudioEqEnabled || gain > 1.0f;
+            const bool needLimiter = mAudioEqEnabled || mAudioEqMix > 0.0001 || gain > 1.0f;
 
             for (int n = 0; n < numFrames; ++n) {
                 if (mAudioEqMix < mixTarget) {
