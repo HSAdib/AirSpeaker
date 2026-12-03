@@ -1483,6 +1483,106 @@ void testBluetooth117msHalBurstZeroUnderrunAtManual10ms() {
     TEST_PASS("testBluetooth117msHalBurstZeroUnderrunAtManual10ms");
 }
 
+void testLowDelayConcealmentAndUnderrunDeclick() {
+    auto makeRampPcmPacket = [](uint32_t seq) {
+        constexpr size_t kFrames = (kJbSampleRate * 5) / 1000; // 240 frames (5 ms)
+        std::vector<int16_t> samples(kFrames * kJbChannels);
+        for (size_t f = 0; f < kFrames; ++f) {
+            const int16_t v = static_cast<int16_t>((f + 1) * 100); // 100 .. 24000
+            samples[f * 2] = v;
+            samples[f * 2 + 1] = v;
+        }
+        return buildWirePacket(
+            seq,
+            seq * 5,
+            kJbCodecPcm16,
+            kJbChannels,
+            kJbSampleRate,
+            reinterpret_cast<const uint8_t*>(samples.data()),
+            samples.size() * sizeof(int16_t)
+        );
+    };
+
+    // Part A: Micro-underrun tail de-click in JitterBuffer::readAudio()
+    {
+        JitterBuffer jb;
+        jb.setBluetoothMode(false);
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(20.0f);
+        jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+
+        // Prebuffer 4 x 5 ms packets (20 ms) at +20000 amplitude
+        for (uint32_t seq = 0; seq < 4; ++seq) {
+            auto pkt = makeTaggedPcmPacket(seq, 20000);
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+
+        const size_t occupied = jb.getRingOccupiedFramesForTest();
+        TEST_ASSERT(occupied >= 480, "Expected buffered frames before underrun read");
+
+        std::vector<int16_t> pcm(occupied * kJbChannels + 48 * kJbChannels, 0);
+        const int got = jb.readAudio(pcm.data(), static_cast<int>(occupied + 48));
+        TEST_ASSERT(got == static_cast<int>(occupied), "Short read must return exact occupied frame count");
+        TEST_ASSERT(pcm[(got - 1) * 2] == 20000, "Last valid frame must match streamed amplitude");
+
+        const int16_t missing0 = pcm[got * 2];
+        const int16_t missing23 = pcm[(got + 23) * 2];
+        const int16_t missing47 = pcm[(got + 47) * 2];
+        TEST_ASSERT(std::abs(missing0) > 10000 && std::abs(missing0) < 20000,
+                    "First missing frame must smoothly decay from last valid sample (~18000)");
+        TEST_ASSERT(std::abs(missing23) < std::abs(missing0) && std::abs(missing47) < std::abs(missing23),
+                    "Missing underrun tail must monotonically decay toward 0");
+        TEST_ASSERT(std::abs(missing47) < 300,
+                    "Missing underrun tail must decay near silence within ~48 frames");
+    }
+
+    // Part B: Mirrored continuous decay on a lost PCM16 packet via concealPcmGap()
+    {
+        JitterBuffer jb;
+        jb.setBluetoothMode(false);
+        jb.setAutoMode(false);
+        jb.setTargetBufferMs(10.0f); // maxReorderWaitMs == 0 for immediate PLC test
+        jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
+
+        for (uint32_t seq = 0; seq < 2; ++seq) {
+            auto pkt = makeRampPcmPacket(seq);
+            jb.pushPacket(pkt.data(), pkt.size());
+        }
+        jb.processPacketsForTest();
+
+        std::vector<int16_t> pcm;
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 0");
+        auto pkt2 = makeRampPcmPacket(2);
+        auto pkt3 = makeRampPcmPacket(3);
+        jb.pushPacket(pkt2.data(), pkt2.size());
+        jb.pushPacket(pkt3.data(), pkt3.size());
+        jb.processPacketsForTest();
+
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 1");
+        auto pkt5 = makeRampPcmPacket(5); // drop seq 4 intentionally
+        jb.pushPacket(pkt5.data(), pkt5.size());
+        jb.processPacketsForTest();
+
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 2");
+        auto pkt6 = makeRampPcmPacket(6);
+        jb.pushPacket(pkt6.data(), pkt6.size());
+        jb.processPacketsForTest();
+
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 3");
+        TEST_ASSERT(pcm[239 * kJbChannels] == 24000, "seq 3 must end cleanly at +24000 ramp peak");
+
+        std::vector<int16_t> concealed;
+        TEST_ASSERT(pullFrames(jb, concealed, 240) == 240, "Must pull concealed seq 4");
+        TEST_ASSERT(concealed[0] >= 23800 && concealed[0] <= 24000,
+                    "Concealed packet must start continuously at previous ramp end (mirrored, no step cliff)");
+        TEST_ASSERT(concealed[239 * kJbChannels] >= 50 && concealed[239 * kJbChannels] <= 100,
+                    "Concealed packet tail must fade smoothly down toward silence");
+    }
+
+    TEST_PASS("testLowDelayConcealmentAndUnderrunDeclick");
+}
+
 } // namespace
 
 void runJitterBufferTests() {
@@ -1503,6 +1603,7 @@ void runJitterBufferTests() {
     testManual10msNoReorderStallAndTightBuffer();
     testUnderrunRecoveryFadesFromZeroWithoutStepClick();
     testBluetooth117msHalBurstZeroUnderrunAtManual10ms();
+    testLowDelayConcealmentAndUnderrunDeclick();
 #ifdef HAS_OPUS
     testOpusInBandFecPreservesNextPacket();
 #else

@@ -1094,9 +1094,16 @@ class AudioReceiver:
                         if self._conceal_count == 0:
                             self._underruns += 1
                         self._conceal_count += 1
-                        arr = np.frombuffer(self._last_valid_frame, dtype="<i2").astype(np.float32) * 0.80
-                        self._last_valid_frame = arr.astype("<i2").tobytes()
-                        self._render_and_write(self._last_valid_frame, getattr(self, "_last_channels", CHANNELS))
+                        ch_cnt = getattr(self, "_last_channels", CHANNELS)
+                        src = np.frombuffer(self._last_valid_frame, dtype="<i2").reshape(-1, ch_cnt).astype(np.float32)
+                        n_fr = src.shape[0]
+                        if n_fr > 0:
+                            start_g = 0.65 ** (self._conceal_count - 1)
+                            end_g = 0.0 if self._conceal_count >= max_conceal else (0.65 ** self._conceal_count)
+                            ramp = np.linspace(start_g, end_g, n_fr, dtype=np.float32)[:, None]
+                            concealed = np.clip(np.rint(src[::-1] * ramp), -32768, 32767).astype("<i2").tobytes()
+                            self._last_valid_frame = concealed
+                            self._render_and_write(concealed, ch_cnt)
                         if self._stream is None and self._pacat_proc is None:
                             time.sleep(0.005)
                     else:

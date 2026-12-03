@@ -2158,7 +2158,7 @@ class RegressionFixesTest(unittest.TestCase):
         import ui
         import version
 
-        self.assertEqual(version.APP_VERSION, "1.6.0")
+        self.assertEqual(version.APP_VERSION, "1.6.1")
 
         # (a) ControlListener._build_announce_payload() JSON includes "ips" as a list
         with patch.object(network, "list_real_adapters", return_value=[{"ip": "192.168.1.50", "is_up": True}]):

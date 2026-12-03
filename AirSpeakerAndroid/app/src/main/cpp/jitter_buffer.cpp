@@ -115,6 +115,8 @@ void JitterBuffer::reset() {
     mLastFrameSamplesPerCh = 240;
     mPacketDurationMs.store(5.0f, std::memory_order_relaxed);
     std::fill(mLastValidFrame.begin(), mLastValidFrame.end(), 0);
+    mLastReadSampleL = 0;
+    mLastReadSampleR = 0;
 
     mWorkerExpectedSeq.store(0, std::memory_order_relaxed);
     float cfg = std::clamp(mConfiguredTargetBufferMs.load(std::memory_order_relaxed), 10.0f, 200.0f);
@@ -220,11 +222,33 @@ int JitterBuffer::readAudio(int16_t* out_samples, int num_frames) {
     if (!out_samples || num_frames <= 0) return 0;
     if (!mPlayingAudio.load(std::memory_order_acquire)) {
         std::memset(out_samples, 0, static_cast<size_t>(num_frames) * 2 * sizeof(int16_t));
+        mLastReadSampleL = 0;
+        mLastReadSampleR = 0;
         return 0;
     }
     // REAL-TIME SAFE: Delegates directly to lock-free SPSC PCM Ring Buffer.
     // ZERO mutexes, ZERO allocations, ZERO opus decodes.
-    return mPcmRingBuffer.readFrames(out_samples, num_frames);
+    int got = mPcmRingBuffer.readFrames(out_samples, num_frames);
+    if (got > 0) {
+        mLastReadSampleL = out_samples[(got - 1) * 2];
+        mLastReadSampleR = out_samples[(got - 1) * 2 + 1];
+    }
+    if (got < num_frames && (mLastReadSampleL != 0 || mLastReadSampleR != 0)) {
+        float l = static_cast<float>(mLastReadSampleL);
+        float r = static_cast<float>(mLastReadSampleR);
+        for (int f = got; f < num_frames; ++f) {
+            l *= 0.90f;
+            r *= 0.90f;
+            if (std::abs(l) < 1.0f) l = 0.0f;
+            if (std::abs(r) < 1.0f) r = 0.0f;
+            out_samples[f * 2] = static_cast<int16_t>(std::lround(l));
+            out_samples[f * 2 + 1] = static_cast<int16_t>(std::lround(r));
+            if (l == 0.0f && r == 0.0f) break;
+        }
+        mLastReadSampleL = static_cast<int16_t>(std::lround(l));
+        mLastReadSampleR = static_cast<int16_t>(std::lround(r));
+    }
+    return got;
 }
 
 void JitterBuffer::decodeWorkerLoop() {
@@ -317,11 +341,11 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             size_t targetFrames = static_cast<size_t>(
                 std::llround((static_cast<double>(sr) * static_cast<double>(target)) / 1000.0)
             );
-            size_t desiredRing = (target < 25.0f)
-                ? static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.70) / 1000.0))
+            size_t desiredRing = (target < 40.0f)
+                ? static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.65) / 1000.0))
                 : static_cast<size_t>(std::llround((static_cast<double>(sr) * static_cast<double>(target) * 0.80) / 1000.0));
             const size_t routeFloor = (target >= 25.0f)
-                ? std::max<size_t>(960, std::max(callbackFloor, obsFrames * 2))
+                ? std::max<size_t>(720, std::max(callbackFloor, obsFrames * 2))
                 : callbackFloor;
             size_t lw = std::clamp<size_t>(
                 std::max(routeFloor, (target <= 15.0f) ? targetFrames : desiredRing),
@@ -731,7 +755,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
             mCrossfadeNextFrame = false;
 
             if (gentleTimeCompress && total_frames >= 120) {
-                const int dropSamples = (ultraLowManual && total_frames >= 240) ? 2 : 1;
+                const int dropSamples = 1;
                 const int outFrames = total_frames - dropSamples;
                 for (int f = 0; f < outFrames; ++f) {
                     const double srcPos = (static_cast<double>(f) * static_cast<double>(total_frames)) / static_cast<double>(outFrames);
@@ -783,7 +807,7 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
                 ? 0
                 : (btMode
                       ? 30
-                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.25f)), 5, 10));
+                      : std::clamp<int64_t>(static_cast<int64_t>(std::llround(operationalTargetMs * 0.45f)), 6, 15));
             const uint64_t maxAheadSpan = std::clamp<uint64_t>(
                 static_cast<uint64_t>(std::llround((operationalTargetMs * 0.35f) / pktDurMs)),
                 2,
@@ -866,19 +890,26 @@ bool JitterBuffer::processPackets(int16_t* decoded_buf) {
 
 void JitterBuffer::concealPcmGap(int frames, int16_t* out_buf) {
     int total_samples = frames * mChannels;
-    if (mConsecutiveLosses >= 6 || mLastValidFrame.empty()) {
+    if (mConsecutiveLosses >= 4 || mLastValidFrame.size() < static_cast<size_t>(mChannels)) {
         std::memset(out_buf, 0, total_samples * sizeof(int16_t));
         return;
     }
 
-    float factor = std::pow(0.8f, static_cast<float>(mConsecutiveLosses + 1));
-    int copyCount = std::min(static_cast<int>(mLastValidFrame.size()), total_samples);
+    const int srcFrames = static_cast<int>(mLastValidFrame.size()) / mChannels;
+    const float startGain = std::pow(0.65f, static_cast<float>(mConsecutiveLosses));
+    const float endGain = (mConsecutiveLosses >= 3)
+        ? 0.0f
+        : std::pow(0.65f, static_cast<float>(mConsecutiveLosses + 1));
 
-    for (int i = 0; i < copyCount; i++) {
-        out_buf[i] = static_cast<int16_t>(mLastValidFrame[i] * factor);
-    }
-    if (copyCount < total_samples) {
-        std::memset(out_buf + copyCount, 0, (total_samples - copyCount) * sizeof(int16_t));
+    for (int f = 0; f < frames; ++f) {
+        const float t = (frames > 1) ? (static_cast<float>(f) / static_cast<float>(frames - 1)) : 1.0f;
+        const float g = startGain + (endGain - startGain) * t;
+        const int srcIdx = (srcFrames - 1) - (f % srcFrames);
+        for (int ch = 0; ch < mChannels; ++ch) {
+            out_buf[f * mChannels + ch] = static_cast<int16_t>(
+                std::lround(static_cast<float>(mLastValidFrame[srcIdx * mChannels + ch]) * g)
+            );
+        }
     }
 }
 

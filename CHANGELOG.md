@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.1] - 2026-12-04
+
+### Fixed
+- **Low-Delay Wired DSP & Underrun Concealment (`jitter_buffer.h`, `jitter_buffer.cpp`, `audio_output.py`, `test_native_pipeline.cpp`)**:
+  - Added lock-free consumer-only exponential tail de-click decay (`0.90` per missing frame toward `0`) in `JitterBuffer::readAudio()` (preserving `PcmRingBuffer::readFrames()`'s zero-fill contract while eliminating hard step-to-zero buzz on micro-underruns below `30–40 ms`).
+  - Replaced forward frame repetition in `JitterBuffer::concealPcmGap()` and PC `AudioReceiver._play_loop()` with mirrored backward waveform reversal plus smooth per-frame gain ramps (`0.65^loss` -> `0.65^(loss+1)` / `0.0`), removing 200 Hz boundary discontinuities during packet loss.
+  - Updated `JitterBuffer::computeBufferingTargets()`, `processPackets()`, and `gentleTimeCompress` for manual targets below `40 ms`: kept a `0.65` ring fill ratio below `40 ms`, lowered `routeFloor` at `>= 25 ms` from `960` to `720`, scaled wired `maxReorderWaitMs` to `0.45 * target` clamped `6..15 ms` when `target > 15 ms`, and fixed `dropSamples = 1` below `20 ms`.
+  - Added `testLowDelayConcealmentAndUnderrunDeclick()` in `test_native_pipeline.cpp`.
+
 ## [1.6.0] - 2026-12-04
 
 ### Fixed
