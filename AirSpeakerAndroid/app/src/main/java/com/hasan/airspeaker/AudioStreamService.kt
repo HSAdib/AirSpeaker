@@ -214,16 +214,17 @@ class AudioStreamService : Service() {
     private var audioTrackInstance: AudioTrack? = null
     private var audioTrackThread: Thread? = null
     @Volatile private var audioTrackRunning = false
+    private val audioTrackRebuildRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun shouldUseAudioTrack(btConnected: Boolean = isBluetoothRouteActive): Boolean {
         return btConnected || (audioOutputEngine == "AUDIOTRACK_STANDARD") || enableAudioEffects
     }
 
     private fun buildConfiguredAudioTrack(sampleRate: Int, channelConfig: Int, audioFormat: Int, btActive: Boolean): AudioTrack? {
-        val framesPerBlock = 480 // 10ms writes into a 120ms BT / 40ms wired AudioTrack kernel FIFO
+        val framesPerBlock = 480 // 10ms writes into an 80ms BT / 40ms wired AudioTrack kernel FIFO
         val minBufSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
             .coerceAtLeast(framesPerBlock * 4 * 2)
-        val targetBufSize = (sampleRate * 4 * (if (btActive) 120 else 40)) / 1000
+        val targetBufSize = (sampleRate * 4 * (if (btActive) 80 else 40)) / 1000
         val bufSize = maxOf(minBufSize, targetBufSize)
 
         val builder = AudioTrack.Builder()
@@ -280,7 +281,7 @@ class AudioStreamService : Service() {
 
                 val primePlayingTrackFifo: (AudioTrack, Boolean) -> Unit = { targetTrack, isBt ->
                     val primeShorts = ShortArray(framesPerBlock * 2)
-                    val primeBlocks = if (isBt) 6 else 2 // 60ms BT cushion inside 120ms FIFO; 20ms wired inside 40ms FIFO
+                    val primeBlocks = if (isBt) 3 else 1 // 30ms BT cushion inside 80ms FIFO; 10ms wired inside 40ms FIFO
                     for (p in 0 until primeBlocks) {
                         if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
                         val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
@@ -313,11 +314,46 @@ class AudioStreamService : Service() {
                     var consecutiveErrors = 0
 
                     while (audioTrackGeneration.get() == myGen && audioTrackRunning && isStreaming && !Thread.currentThread().isInterrupted) {
+                        if (audioTrackRebuildRequested.compareAndSet(true, false)) {
+                            val latestBt = isBluetoothOutputConnected()
+                            isBluetoothRouteActive = latestBt
+                            try { track?.pause() } catch (_: Exception) {}
+                            try { track?.flush() } catch (_: Exception) {}
+                            try { track?.stop() } catch (_: Exception) {}
+                            try { track?.release() } catch (_: Exception) {}
+                            track = buildConfiguredAudioTrack(sampleRate, channelConfig, audioFormat, latestBt)
+                            synchronized(audioTrackLock) {
+                                if (audioTrackGeneration.get() == myGen) {
+                                    audioTrackInstance = track
+                                }
+                            }
+                            if (track != null) {
+                                track.play()
+                                primePlayingTrackFifo(track, latestBt)
+                                consecutiveErrors = 0
+                                activeBackendLabel = if (latestBt) "BT • AudioTrack" else "AudioTrack"
+                                serviceHandler.post { updateAudioEffects() }
+                            } else {
+                                java.util.Arrays.fill(shortBuf, 0)
+                                Thread.sleep(20)
+                                continue
+                            }
+                        }
                         if (!AudioNative.isNativeLoaded) {
-                            Thread.sleep(10)
+                            java.util.Arrays.fill(shortBuf, 0)
+                            val idleTrack = track
+                            if (idleTrack != null) {
+                                idleTrack.write(shortBuf, 0, shortBuf.size, AudioTrack.WRITE_BLOCKING)
+                            } else {
+                                Thread.sleep(10)
+                            }
                             continue
                         }
-                        val framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
+                        var framesRendered = AudioNative.nativeReadExternalPcm(shortBuf, framesPerBlock)
+                        if (framesRendered <= 0) {
+                            java.util.Arrays.fill(shortBuf, 0)
+                            framesRendered = framesPerBlock
+                        }
                         if (framesRendered > 0) {
                             val shortsToWrite = framesRendered * 2
                             var written = 0
@@ -360,8 +396,6 @@ class AudioStreamService : Service() {
                                 if (w == 0) break
                                 written += w
                             }
-                        } else {
-                            Thread.sleep(5)
                         }
                     }
                 } catch (_: InterruptedException) {
@@ -398,6 +432,7 @@ class AudioStreamService : Service() {
         synchronized(audioTrackLock) {
             audioTrackGeneration.incrementAndGet()
             audioTrackRunning = false
+            audioTrackRebuildRequested.set(false)
             threadToJoin = audioTrackThread
             audioTrackThread = null
             trackToUnblock = audioTrackInstance
@@ -493,16 +528,17 @@ class AudioStreamService : Service() {
             Log.i(TAG, "Audio route sync: bluetooth=$btConnected wantAudioTrack=$wantAudioTrack streaming=$isStreaming (force=$force, routeChanged=$routeChanged, backendMismatch=$backendMismatch)")
             if (isStreaming) {
                 if (wantAudioTrack) {
-                    if ((routeChanged || force) && audioTrackRunning) {
-                        stopAudioTrackOutput()
-                    }
                     if (AudioNative.isNativeLoaded) {
                         AudioNative.nativeSetUseExternalOutput(true)
                         if (routeChanged || backendMismatch || force) {
                             AudioNative.nativeOnAudioRouteChanged(btConnected)
                         }
                     }
-                    startAudioTrackOutput()
+                    if (!audioTrackRunning) {
+                        startAudioTrackOutput()
+                    } else if (routeChanged || force) {
+                        audioTrackRebuildRequested.set(true)
+                    }
                 } else {
                     stopAudioTrackOutput()
                     if (AudioNative.isNativeLoaded) {

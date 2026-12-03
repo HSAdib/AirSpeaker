@@ -212,9 +212,9 @@ bool NativeAudioEngine::openOboeStream() {
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
         int32_t targetStreamFrames = btActive
-            ? std::max(burst * 4, 2880)
+            ? std::max(burst * 3, 1920)
             : (perf == oboe::PerformanceMode::LowLatency
-                   ? std::max(burst * 2, 240)
+                   ? std::max(burst * 2, 480)
                    : std::max(burst * 3, 720));
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
@@ -389,6 +389,7 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
 
         if (mAudioEqEnabled || mAudioEqMix > 0.0001 || (applyGain && gain > 1.0f)) {
             const double dGain = static_cast<double>(gain);
+            const bool needLimiter = mAudioEqEnabled || gain > 1.0f;
 
             for (int n = 0; n < numFrames; ++n) {
                 if (mAudioEqMix < mixTarget) {
@@ -433,14 +434,18 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
                     proc[ch] = mixed;
                 }
 
-                // Stereo-linked smooth peak envelope limiter
-                const double peak = std::max(std::abs(proc[0]), std::abs(proc[1]));
-                if (peak > mLimiterEnv) {
-                    mLimiterEnv = attCoeff * mLimiterEnv + (1.0 - attCoeff) * peak;
-                } else {
-                    mLimiterEnv = relCoeff * mLimiterEnv + (1.0 - relCoeff) * peak;
+                double limGain = 1.0;
+                if (needLimiter) {
+                    const double peak = std::max(std::abs(proc[0]), std::abs(proc[1]));
+                    if (peak > mLimiterEnv) {
+                        mLimiterEnv = attCoeff * mLimiterEnv + (1.0 - attCoeff) * peak;
+                    } else {
+                        mLimiterEnv = relCoeff * mLimiterEnv + (1.0 - relCoeff) * peak;
+                    }
+                    if (mLimiterEnv > limThresh) {
+                        limGain = limThresh / mLimiterEnv;
+                    }
                 }
-                const double limGain = (mLimiterEnv > limThresh) ? (limThresh / mLimiterEnv) : 1.0;
 
                 for (int ch = 0; ch < 2; ++ch) {
                     double s = std::clamp(proc[ch] * limGain, -1.0, 1.0);

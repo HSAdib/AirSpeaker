@@ -4,7 +4,7 @@
 
 #define MyAppName "AirSpeaker"
 #ifndef MyAppVersion
-#define MyAppVersion "1.5.5"
+#define MyAppVersion "1.5.6"
 #endif
 #define MyAppPublisher "Hasan Shahriar Adib"
 #define MyAppURL "https://github.com/HSAdib/AirSpeaker"

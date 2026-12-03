@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.6] - 2026-12-03
+
+### Fixed
+- **Android `AudioTrack` & Route Resync Stability (`AudioStreamService.kt`, `pcm_ring_buffer.h`, `native_audio.cpp`, `jitter_buffer.cpp`)**:
+  - Removed the false-triggering `AudioTimestamp` delay watchdog and `totalFramesWritten` counter in `startAudioTrackOutput()` while preserving live `audioTrackRebuildRequested` and idle zero-fill writes.
+  - Fixed `PcmRingBuffer::trimOccupiedTo()` to compute true unread occupancy (`cur_write - cur_read`) instead of `cur_write - min_readable` and let `readFrames()` account overflow drops accurately.
+  - Removed `mEqResetPending` from `NativeAudioEngine::setEqualizerBands()` so live EQ slider adjustments do not wipe filter delay lines.
+  - Woke `JitterBuffer::decodeWorkerLoop()` immediately on `mRouteResyncPending`, allowed `observeCallbackFrames()` to jump upward immediately, guarded `mRouteResyncPending` behind `mHasStarted` with safety-floor `keepPkts`, and added 1-callback `highWaterFrames` decode-ahead.
+- **iOS Buffer Headroom (`AirSpeakerEngine.swift`)**:
+  - Tightened Bluetooth/wired buffer headroom and preserved `hasPlayedAudioInSession` across route resets.
+
 ## [1.5.5] - 2026-12-03
 
 ### Fixed

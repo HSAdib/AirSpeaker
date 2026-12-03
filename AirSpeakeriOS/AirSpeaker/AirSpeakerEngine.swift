@@ -1184,7 +1184,6 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                 self.audioBufferQueueCount.reset()
                 self.atomicLastScheduleUptime = 0
                 self.isPrebufferingAudio = true
-                self.hasPlayedAudioInSession = false
                 if !self.audioEngine.isRunning {
                     try? self.audioEngine.start()
                 }
@@ -1642,8 +1641,8 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
                     atomicFrameDurationMs = schedDurMs
                     stateLock.unlock()
 
-                    let headroomMs = (btRoute && curBufferMode == "AUTO") ? 35.0 : 20.0
-                    let maxQueued = max(btRoute ? 2 : 6, Int(ceil((Double(effectiveTargetMs) + headroomMs) / schedDurMs)))
+                    let headroomMs = (btRoute && curBufferMode == "AUTO") ? 25.0 : 15.0
+                    let maxQueued = max(btRoute ? 2 : 4, Int(ceil((Double(effectiveTargetMs) + headroomMs) / schedDurMs)))
                     if audioBufferQueueCount.value >= maxQueued {
                         if useCoalesced {
                             btCoalesceL.removeAll(keepingCapacity: true)
@@ -3082,7 +3081,7 @@ public final class AirSpeakerEngine: NSObject, ObservableObject {
         if manual {
             updateStatusMessage = "Checking for updates..."
         }
-        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.5"
+        let localVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.6"
         let localBuildSha = (Bundle.main.infoDictionary?["AirSpeakerBuildSHA"] as? String ?? "dev").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let processReleaseJson: ([String: Any]) -> Void = { [weak self] json in

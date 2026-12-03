@@ -60,6 +60,23 @@ public:
     }
 
     /**
+     * Producer-only: drop oldest unread frames until occupied <= maxFrames.
+     * Used on route changes and drift control so Bluetooth stalls cannot
+     * accumulate seconds of delay in the PCM ring.
+     */
+    void trimOccupiedTo(size_t maxFrames) {
+        const uint64_t cur_write = mWriteSequence.load(std::memory_order_relaxed);
+        const uint64_t min_readable = mMinimumReadableSequence.load(std::memory_order_relaxed);
+        const uint64_t cur_read = std::max(mReadSequence.load(std::memory_order_acquire), min_readable);
+        const uint64_t occupied = (cur_write > cur_read) ? (cur_write - cur_read) : 0;
+        if (occupied <= maxFrames) return;
+        const uint64_t target_min = cur_write - static_cast<uint64_t>(maxFrames);
+        if (target_min > min_readable) {
+            mMinimumReadableSequence.store(target_min, std::memory_order_release);
+        }
+    }
+
+    /**
      * Producer: write decoded stereo PCM frames into the ring buffer.
      * Called strictly from the dedicated decode/reorder worker thread.
      * Never modifies mReadSequence.

@@ -725,10 +725,10 @@ void testOutOfOrderRecovery() {
     }
     jb.processPacketsForTest();
 
-    // Low-water mark (~15 ms = 720 frames) must leave remaining packets in mPacketMap
-    TEST_ASSERT(jb.getRingOccupiedFramesForTest() <= 960,
-           "Ring buffer exceeded low-water cap; eager draining has regressed!");
-    TEST_ASSERT(jb.getPacketMapSizeForTest() >= 4,
+    // High-water mark (lowWater 960 + 1 callback 240 = 1200 frames) must leave remaining packets in mPacketMap
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() <= 1200,
+           "Ring buffer exceeded high-water cap; eager draining has regressed!");
+    TEST_ASSERT(jb.getPacketMapSizeForTest() >= 3,
            "Jitter cushion must stay inside mPacketMap for reordering");
 
     // Push seq 8 and seq 10 (skipping seq 9 temporarily)
@@ -1007,8 +1007,9 @@ void testManual10msTargetPrecision() {
         JitterStatsSnapshot stats = jb.getStatsSnapshot();
         TEST_ASSERT(std::fabs(stats.targetMs - 10.0f) < 0.01f,
                     "Manual 10ms wired (obsFrames=240) must report exact 10.0ms target");
-        TEST_ASSERT(jb.getRingOccupiedFramesForTest() == 480,
-                    "Manual 10ms wired (obsFrames=240) must fill ring to exactly 480 frames (10ms)");
+        TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 480 &&
+                    jb.getRingOccupiedFramesForTest() <= 960,
+                    "Manual 10ms wired (obsFrames=240) must fill ring to 10-20ms (one extra callback of high-water)");
         TEST_ASSERT(pullFrames(jb, pcm, 240) == 240,
                     "Manual 10ms wired must return full 240 frames");
         TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
@@ -1071,12 +1072,12 @@ void testManual10msTargetPrecision() {
         TEST_ASSERT(hasNonZero,
                     "Manual 10ms on Bluetooth must open mPlayingAudio and output real non-zero audio");
 
-        // (d) Auto mode on Bluetooth uses the 80ms adaptive floor
+        // (d) Auto mode on Bluetooth uses the 60ms adaptive floor
         jb.setAutoMode(true);
         jb.setTargetBufferMs(20.0f);
         jb.processPacketsForTest();
-        TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 80.0f) < 0.01f,
-                    "Auto mode on Bluetooth must use 80ms adaptive floor");
+        TEST_ASSERT(std::fabs(jb.getStatsSnapshot().targetMs - 60.0f) < 0.01f,
+                    "Auto mode on Bluetooth must use 60ms adaptive floor");
     }
 
     TEST_PASS("testManual10msTargetPrecision");
@@ -1108,8 +1109,8 @@ void testBluetoothStallDriftTrimming() {
     JitterStatsSnapshot stats = jb.getStatsSnapshot();
     TEST_ASSERT(stats.intentionalDriftDrops > 150,
                 "Unconditional drift trimming must discard stale packets during BT stall");
-    TEST_ASSERT(stats.bufferMs <= 135.0f,
-                "BT stall queue must stay near target (~80-125ms), never >1000-2000ms");
+    TEST_ASSERT(stats.bufferMs <= 160.0f,
+                "BT stall queue must stay near target (~60-125ms), never >1000-2000ms");
 
     // Drain ring, push live packets, and verify playout resumes live without >2000ms backlog
     std::vector<int16_t> pcm;
@@ -1119,7 +1120,7 @@ void testBluetoothStallDriftTrimming() {
         jb.pushPacket(pkt.data(), pkt.size());
     }
     jb.processPacketsForTest();
-    TEST_ASSERT(jb.getStatsSnapshot().bufferMs <= 135.0f,
+    TEST_ASSERT(jb.getStatsSnapshot().bufferMs <= 160.0f,
                 "Post-stall BT resume must stay live without stale backlog");
 
     TEST_PASS("testBluetoothStallDriftTrimming");
@@ -1169,7 +1170,7 @@ void testAutoModeScalesRingBufferAfterUnderrun() {
     }
     jb.processPacketsForTest();
     const size_t initialOccupied = jb.getRingOccupiedFramesForTest();
-    TEST_ASSERT(initialOccupied == 960, "At 40ms baseline, wired Auto ring holds 20ms (960 frames)");
+    TEST_ASSERT(initialOccupied == 1200, "At 40ms baseline, wired Auto ring fills to 25ms high-water (1200 frames)");
 
     // Trigger a PCM ring underrun so Auto target adapts from 40ms -> 50ms (> 45ms)
     std::vector<int16_t> pcm;
@@ -1184,8 +1185,8 @@ void testAutoModeScalesRingBufferAfterUnderrun() {
 
     JitterStatsSnapshot stats = jb.getStatsSnapshot();
     TEST_ASSERT(stats.targetMs >= 50.0f, "Auto mode must adapt targetMs >= 50ms after underrun");
-    TEST_ASSERT(jb.getRingOccupiedFramesForTest() > 960,
-                "PCM ring lowWaterFrames must scale > 960 frames (> 20ms) once Auto target > 42ms");
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() > initialOccupied,
+                "PCM ring must scale beyond initial high-water once Auto target > 42ms");
 
     TEST_PASS("testAutoModeScalesRingBufferAfterUnderrun");
 }
@@ -1294,7 +1295,7 @@ void testPrebufferGateNoIdleUnderrunsAndFullRing() {
     jb.setAutoMode(true);
     jb.setTargetBufferMs(30.0f);
 
-    // Push only 2 x 5ms packets (10ms) against 80ms BT auto target -> remains prebuffering
+    // Push only 2 x 5ms packets (10ms) against 60ms BT auto target -> remains prebuffering
     for (uint32_t seq = 0; seq < 2; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9500 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
@@ -1309,7 +1310,7 @@ void testPrebufferGateNoIdleUnderrunsAndFullRing() {
     TEST_ASSERT(jb.getRingBuffer().underrunFrames() == 0,
                 "Idle/prebuffering readAudio calls must not increment underrunFrames()");
 
-    // Complete 16 packets (80ms total) so prebuffering exits and fills PCM ring
+    // Complete 16 packets (80ms total) so prebuffering exits and fills PCM ring above BT floor
     for (uint32_t seq = 2; seq < 16; ++seq) {
         auto pkt = makeTaggedPcmPacket(seq, static_cast<int16_t>(9500 + seq));
         jb.pushPacket(pkt.data(), pkt.size());
@@ -1370,8 +1371,9 @@ void testManual10msNoReorderStallAndTightBuffer() {
     JitterStatsSnapshot statsMid = jb.getStatsSnapshot();
     TEST_ASSERT(statsMid.lostPackets == 1 && statsMid.concealedPackets == 1,
                 "Manual 10ms must immediately conceal single dropped packet without waiting");
-    TEST_ASSERT(jb.getRingOccupiedFramesForTest() == 480,
-                "Immediate concealment must refill ring to 480 frames with 0 reorder stall");
+    TEST_ASSERT(jb.getRingOccupiedFramesForTest() >= 480 &&
+                jb.getRingOccupiedFramesForTest() <= 960,
+                "Immediate concealment must refill ring with 0 reorder stall");
 
     // Drain remaining frames (seq 3, concealed 4, seq 5, seq 6)
     TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Must pull seq 3");
