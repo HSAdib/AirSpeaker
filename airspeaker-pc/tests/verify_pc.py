@@ -2963,14 +2963,29 @@ class RegressionFixesTest(unittest.TestCase):
         self.assertIs(targeted_us, True)
         self.assertIs(targeted_other, False)
 
-        # 5. Android & iOS source checks for v1.5.9 sync fixes
+        # 5. Android & iOS source checks for sync fixes + OS volume 0.02 grid snap
+        app._last_os_vol = 0.40
+        app._last_os_mute = False
+        app._streaming = False
+        app.gain_val_label = _Lbl()
+        app.conn_vol_pct_label = _Lbl()
+        app.mute_btn = MagicMock()
+        app._phone_receiver = MagicMock()
+        app._party_join_receiver = MagicMock()
+        ui.AirSpeakerApp._apply_os_volume_state(app, (0.51, False))
+        self.assertAlmostEqual(app.volume_gain_var.get(), 0.52, places=2)
+        self.assertAlmostEqual(app._last_gain_slider_val, 0.52, places=2)
+
         root_dir = Path(__file__).resolve().parents[2]
         streamer_kt = (root_dir / "AirSpeakerAndroid/app/src/main/java/com/hasan/airspeaker/InternalAudioStreamer.kt").read_text(encoding="utf-8")
         main_kt = (root_dir / "AirSpeakerAndroid/app/src/main/java/com/hasan/airspeaker/MainActivity.kt").read_text(encoding="utf-8")
+        ctrl_kt = (root_dir / "AirSpeakerAndroid/app/src/main/java/com/hasan/airspeaker/ControlChannel.kt").read_text(encoding="utf-8")
         layout_xml = (root_dir / "AirSpeakerAndroid/app/src/main/res/layout/activity_main.xml").read_text(encoding="utf-8")
         ios_engine = (root_dir / "AirSpeakeriOS/AirSpeaker/AirSpeakerEngine.swift").read_text(encoding="utf-8")
         self.assertIn("fun getTargetIp()", streamer_kt)
         self.assertNotIn("val isHost = isPartyHostBroadcastActive || (partyModeScreen == \"HOST\")", main_kt)
+        self.assertIn("0.02f", main_kt)
+        self.assertNotIn("extraTargets.isNotEmpty() || (isHostingOrExtendingParty", ctrl_kt)
         self.assertIn("android:stepSize=\"0.02\"", layout_xml)
         self.assertIn("syncFeedbackText", ios_engine)
         self.assertIn("atomicAllowedSenderIps.contains(senderIp)", ios_engine)

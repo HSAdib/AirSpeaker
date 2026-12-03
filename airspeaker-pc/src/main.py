@@ -25,7 +25,7 @@ if "--version" in sys.argv or "-V" in sys.argv:
         sha_str = f" ({BUILD_SHA})" if BUILD_SHA and BUILD_SHA != "dev" else ""
         print(f"AirSpeaker v{APP_VERSION}{sha_str}")
     except Exception:
-        print("AirSpeaker v1.5.9")
+        print("AirSpeaker v1.6.0")
     sys.exit(0)
 
 if "--check-audio" in sys.argv:

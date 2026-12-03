@@ -1,14 +1,14 @@
 # Changelog
 
-## [1.5.9] - 2026-12-04
+## [1.6.0] - 2026-12-04
 
 ### Fixed
 - **Phone <-> PC / Phone <-> Phone Two-Way `CONFIG_SYNC` Reliability (`ui.py`, `ControlChannel.kt`, `AudioStreamService.kt`, `MainActivity.kt`, `InternalAudioStreamer.kt`, `AirSpeakerEngine.swift`, `ContentView.swift`)**:
-  - Removed stale Party Host UI state checks (`_party_view_state == "HOST"` on Desktop, `partyModeScreen == "HOST"` on Android) from active `is_party_host` flags so 1-to-1 sync is never blocked after visiting the Party tab.
+  - Removed stale Party Host UI state checks (`_party_view_state == "HOST"` on Desktop, `partyModeScreen == "HOST"` on Android) from active `is_party_host` flags and allowed non-host full-duplex `sendConfigSync()` calls with `extraTargets` to send to both Play and Serve targets simultaneously.
   - Added multi-adapter local IP resolution (`ControlListener._get_local_ips()` + `socket.getaddrinfo`) and `min_gap = 0.0` forced adapter refresh in `ui.py`, plus `ControlChannel.matchesSelectedServer()` and iOS `atomicAllowedSenderIps` checks so secondary-adapter `CONFIG_SYNC` packets are accepted across Play and Serve modes (`InternalAudioStreamer.getTargetIp()`).
   - Updated outbound `CONFIG_SYNC` target routing across Desktop, Android, and iOS so both Play and Serve changes reach the active peer reliably, and mapped `LOW`/`MEDIUM`/`HIGH` `buffer_mode` updates to `20`/`40`/`80 ms` even when `custom_buffer_ms` is omitted.
-- **Zero Tk Scale Ping-Pong & Sync UI Polish (`ui.py`, `MainActivity.kt`, `activity_main.xml`, `AirSpeakerEngine.swift`, `ContentView.swift`)**:
-  - Snapped incoming Desktop slider values to exact `2.5 ms` and `0.02` step grids (and set `android:stepSize="0.02"` on Android `sliderGain`), cancelled stale debounce callbacks on remote updates, synced PC OS volume safely when virtual speaker is inactive, and lowered slider debounce to `50 ms` across all platforms.
+- **Zero Tk/Android Gain Ping-Pong & Sync UI Polish (`ui.py`, `MainActivity.kt`, `activity_main.xml`, `AirSpeakerEngine.swift`, `ContentView.swift`)**:
+  - Snapped Desktop `_apply_incoming_config()` and `_apply_os_volume_state()` slider updates to exact `2.5 ms` / `0.02` grids, matched Android `quantizeGain()` + `android:stepSize="0.02"` + rounded `%` formatting, cancelled pending runnables in `MainActivity.onDestroy()` and remote syncs, synced PC OS volume safely when virtual speaker is inactive, and lowered slider debounce to `50 ms`.
   - Added non-intrusive `"✓ Synced..."` status badges on Desktop, Android, and iOS buffer headers plus clearer Auto/Bluetooth delay readout labels.
 
 ## [1.5.8] - 2026-12-04
