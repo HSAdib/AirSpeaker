@@ -146,6 +146,8 @@ private:
 
     // Audio-thread-exclusive EQ snapshot, crossfade, limiter & filter delay lines
     uint64_t mAudioEqSeq{0};
+    int32_t mLastOboeXRunCount{0};
+    int32_t mXRunCheckCounter{0};
     bool mAudioEqEnabled{false};
     double mAudioEqPreamp{1.0};
     double mAudioEqMix{0.0};

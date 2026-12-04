@@ -1595,7 +1595,7 @@ void testLowDelayConcealmentAndUnderrunDeclick() {
                     "First sample after 2 PCM16 losses must crossfade smoothly from concealed2 tail without step click");
     }
 
-    // Part C: Anti-edge-surfing fast re-prebuffer on repeated underruns within 350 ms
+    // Part C: No hair-trigger re-prebuffer on transient underrun (stays active and fades in smoothly)
     {
         JitterBuffer jb;
         jb.setBluetoothMode(false);
@@ -1615,53 +1615,55 @@ void testLowDelayConcealmentAndUnderrunDeclick() {
         TEST_ASSERT(pullFrames(jb, pcm, occupied + 240) == occupied, "First underrun drains ring");
         jb.processPacketsForTest(); // Detects underrun #1 and decodes seq 5 (240 frames)
 
-        TEST_ASSERT(pullFrames(jb, pcm, 480) == 240, "Second underrun within 350ms empties ring again");
+        TEST_ASSERT(pullFrames(jb, pcm, 480) == 240, "Second underrun within 10ms empties ring again");
 
         auto pkt6 = makeTaggedPcmPacket(6, 15000);
         jb.pushPacket(pkt6.data(), pkt6.size());
-        jb.processPacketsForTest(); // Detects underrun #2 within 350ms -> must re-enter prebuffering
-        TEST_ASSERT(jb.readAudio(pcm.data(), 240) == 0,
-                    "Repeated underrun storm must re-enter prebuffering cleanly instead of edge-surfing at 0ms");
-
-        for (uint32_t seq = 7; seq < 12; ++seq) {
-            auto pkt = makeTaggedPcmPacket(seq, 15000);
-            jb.pushPacket(pkt.data(), pkt.size());
-        }
-        jb.processPacketsForTest();
-        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240,
-                    "After refilling to target, JitterBuffer must resume smooth playback");
+        jb.processPacketsForTest(); // Must NOT re-enter prebuffering on transient underrun
+        pcm.assign(240 * kJbChannels, 0);
+        TEST_ASSERT(jb.readAudio(pcm.data(), 240) == 240,
+                    "Transient underrun must NOT re-enter prebuffering or hard-mute");
+        TEST_ASSERT(pcm[0] > 0 && pcm[0] < 300,
+                    "Recovered packet after underrun must fade in smoothly from 0");
     }
 
-    // Part D: Gentle time-expansion (240 -> 241 frames) when buffer sits < 72% target for > 120 ms
+    // Part D: Wired Auto 40ms reorder hold absorbs 14ms Wi-Fi jitter without PLC/loss
     {
         JitterBuffer jb;
         jb.setBluetoothMode(false);
-        jb.setAutoMode(false);
-        jb.setTargetBufferMs(30.0f); // lowWaterFrames = 1152 (24ms), 72% target = 21.6ms
+        jb.setAutoMode(true);
+        jb.setTargetBufferMs(40.0f);
         jb.onRouteChanged(/*isBluetooth=*/false, /*burstFrames=*/240);
 
-        for (uint32_t seq = 0; seq < 6; ++seq) {
+        for (uint32_t seq = 0; seq < 8; ++seq) {
             auto pkt = makeRampPcmPacket(seq);
             jb.pushPacket(pkt.data(), pkt.size());
         }
         jb.processPacketsForTest();
 
         std::vector<int16_t> pcm;
-        const size_t occ = jb.getRingOccupiedFramesForTest();
-        TEST_ASSERT(occ >= 480, "Prebuffer must populate ring");
-        TEST_ASSERT(pullFrames(jb, pcm, occ - 240) == occ - 240, "Leave 240 frames (5ms) in ring");
+        TEST_ASSERT(pullFrames(jb, pcm, 240) == 240, "Pull seq 0 after prebuffer");
 
-        jb.processPacketsForTest(); // latches mLowBufferSinceMs while liveQueuedMs = 5ms < 21.6ms
-        std::this_thread::sleep_for(std::chrono::milliseconds(130));
-
-        auto pkt6 = makeRampPcmPacket(6); // 5ms -> liveQueuedMs = 10ms < 21.6ms
-        jb.pushPacket(pkt6.data(), pkt6.size());
+        auto pkt9 = makeRampPcmPacket(9); // Skip seq 8
+        jb.pushPacket(pkt9.data(), pkt9.size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(14));
         jb.processPacketsForTest();
 
-        TEST_ASSERT(jb.getRingOccupiedFramesForTest() == 481,
-                    "Sustained low buffer (>120ms below 72% target) must expand 240-frame packet to 241 frames (240+241=481)");
-        TEST_ASSERT(jb.getStatsSnapshot().intentionalDriftDrops == 0,
-                    "Gentle time-expansion must incur 0 drift drops");
+        auto statsMid = jb.getStatsSnapshot();
+        TEST_ASSERT(statsMid.lostPackets == 0 && statsMid.concealedPackets == 0,
+                    "Wired Auto 40ms reorder hold must absorb 14ms jitter without declaring loss/PLC");
+
+        auto pkt8 = makeRampPcmPacket(8);
+        jb.pushPacket(pkt8.data(), pkt8.size());
+        jb.processPacketsForTest();
+
+        std::vector<int16_t> drain;
+        while (jb.getRingOccupiedFramesForTest() >= 240) {
+            TEST_ASSERT(pullFrames(jb, drain, 240) == 240, "Drain remaining buffered frames");
+            jb.processPacketsForTest();
+        }
+        TEST_ASSERT(jb.getStatsSnapshot().lostPackets == 0,
+                    "Delayed seq 8 arriving within reorder window must yield 0 lostPackets");
     }
 
     TEST_PASS("testLowDelayConcealmentAndUnderrunDeclick");

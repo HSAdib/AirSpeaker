@@ -658,7 +658,7 @@ class ControlChannel(
             selectedServerIp = cleanIp
             isManualServerSelection = manual && cleanIp != null
             val allowedList = if (cleanIp != null) {
-                (listOf(cleanIp) + (discoveredServers[cleanIp]?.allIps ?: emptyList())).distinct()
+                (listOf(cleanIp) + (discoveredServers[cleanIp]?.allIps ?: emptyList())).distinct().sorted()
             } else emptyList()
             AudioNative.safeSetAllowedSenderIp(allowedList.joinToString(","), requireMatch = true)
             if (cleanIp != null) {
@@ -724,6 +724,7 @@ class ControlChannel(
                 .map { it.trim() }
                 .filter { it.isNotBlank() && !isOwnLocalIp(it) }
                 .distinct()
+                .sorted()
             val s = DiscoveredServer(
                 ip = cleanIp,
                 hostname = if (hostname.isNotBlank()) hostname else (existing?.hostname ?: "AirSpeaker Server"),

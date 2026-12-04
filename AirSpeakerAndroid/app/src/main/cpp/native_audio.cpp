@@ -211,21 +211,26 @@ bool NativeAudioEngine::openOboeStream() {
 
         int32_t burst = std::max<int32_t>(192, mAudioStream->getFramesPerBurst());
         int32_t cap = mAudioStream->getBufferCapacityInFrames();
-        int32_t targetStreamFrames = btActive
+        const bool effectiveBt = btActive || (burst >= 1920);
+        int32_t targetStreamFrames = effectiveBt
             ? std::max(burst * 2, 1920)
             : (perf == oboe::PerformanceMode::LowLatency
-                   ? std::max(burst * 2, 240)
+                   ? std::max(burst * 3, 480)
                    : std::max(burst * 3, 720));
         if (cap > 0) {
             mAudioStream->setBufferSizeInFrames(std::min(cap, targetStreamFrames));
         }
 
+        auto xrunInit = mAudioStream->getXRunCount();
+        mLastOboeXRunCount = xrunInit ? xrunInit.value() : 0;
+        mXRunCheckCounter = 0;
+
         int32_t actualSr = mAudioStream->getSampleRate();
         int32_t resolvedSr = actualSr > 0 ? actualSr : 48000;
         mStreamSampleRate.store(resolvedSr, std::memory_order_relaxed);
-        mOpenedBluetoothRoute.store(btActive, std::memory_order_release);
+        mOpenedBluetoothRoute.store(effectiveBt, std::memory_order_release);
         recomputeEqualizerForSampleRate(resolvedSr);
-        mJitterBuffer.onRouteChanged(btActive, burst);
+        mJitterBuffer.onRouteChanged(effectiveBt, burst);
 
         LOGI("Oboe opened: bt=%d api=%d sharing=%d perf=%d sr=%d burst=%d bufFrames=%d cap=%d",
              static_cast<int>(btActive),
@@ -487,10 +492,27 @@ void NativeAudioEngine::processOutputBlock(int16_t* output, int32_t numFrames) {
 }
 
 oboe::DataCallbackResult NativeAudioEngine::onAudioReady(
-    oboe::AudioStream* /*stream*/,
+    oboe::AudioStream* stream,
     void* audioData,
     int32_t numFrames) {
     processOutputBlock(static_cast<int16_t*>(audioData), numFrames);
+    if (stream && !mBluetoothRouteActive.load(std::memory_order_relaxed) && ++mXRunCheckCounter >= 50) {
+        mXRunCheckCounter = 0;
+        auto xrunRes = stream->getXRunCount();
+        if (xrunRes) {
+            int32_t curXRuns = xrunRes.value();
+            if (curXRuns > mLastOboeXRunCount) {
+                mLastOboeXRunCount = curXRuns;
+                int32_t burst = std::max<int32_t>(192, stream->getFramesPerBurst());
+                int32_t cap = stream->getBufferCapacityInFrames();
+                int32_t curBuf = stream->getBufferSizeInFrames();
+                int32_t maxBuf = std::min(cap, std::max(burst * 6, 1440));
+                if (curBuf > 0 && curBuf < maxBuf) {
+                    stream->setBufferSizeInFrames(std::min(maxBuf, curBuf + burst));
+                }
+            }
+        }
+    }
     return oboe::DataCallbackResult::Continue;
 }
 
@@ -875,8 +897,9 @@ void NativeAudioEngine::setAllowedSenderIp(const std::string& ip, bool requireMa
     std::string normalized;
 
     if (!ip.empty()) {
+        std::vector<std::pair<std::string, uint32_t>> entries;
         size_t start = 0;
-        while (start <= ip.size() && count < MAX_ALLOWED_SENDER_IPS) {
+        while (start <= ip.size()) {
             size_t comma = ip.find(',', start);
             std::string token = (comma == std::string::npos)
                 ? ip.substr(start)
@@ -889,22 +912,29 @@ void NativeAudioEngine::setAllowedSenderIp(const std::string& ip, bool requireMa
                     struct in_addr addr{};
                     if (inet_pton(AF_INET, token.c_str(), &addr) == 1) {
                         bool dup = false;
-                        for (size_t i = 0; i < count; ++i) {
-                            if (parsed[i] == addr.s_addr) {
+                        for (const auto& entry : entries) {
+                            if (entry.second == addr.s_addr) {
                                 dup = true;
                                 break;
                             }
                         }
                         if (!dup) {
-                            parsed[count++] = addr.s_addr;
-                            if (!normalized.empty()) normalized += ",";
-                            normalized += token;
+                            entries.emplace_back(token, addr.s_addr);
                         }
                     }
                 }
             }
             if (comma == std::string::npos) break;
             start = comma + 1;
+        }
+        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        for (const auto& entry : entries) {
+            if (count >= MAX_ALLOWED_SENDER_IPS) break;
+            parsed[count++] = entry.second;
+            if (!normalized.empty()) normalized += ",";
+            normalized += entry.first;
         }
     }
 

@@ -80,10 +80,22 @@ object AudioNative {
     external fun nativeSetAllowedSenderIp(ip: String?, requireMatch: Boolean)
 
     // Safe wrappers guarded against UnsatisfiedLinkError or failed native loading
+    @Volatile private var lastAllowedIpDiag: String? = null
+    @Volatile private var lastRequireMatchDiag: Boolean = false
+
     fun safeSetAllowedSenderIp(ip: String?, requireMatch: Boolean = true) {
         if (!isNativeLoaded) return
+        val normalized = (ip ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted().joinToString(",")
+        if (normalized == lastAllowedIpDiag && requireMatch == lastRequireMatchDiag) return
+        if (normalized.isEmpty()) {
+            Log.w(TAG, "DIAG allowed-IP cleared (requireMatch=$requireMatch, prev=$lastAllowedIpDiag)", Throwable("caller"))
+        } else {
+            Log.i(TAG, "DIAG allowed-IP changed: [$lastAllowedIpDiag] -> [$normalized] (requireMatch=$requireMatch)", Throwable("caller"))
+        }
+        lastAllowedIpDiag = normalized
+        lastRequireMatchDiag = requireMatch
         try {
-            nativeSetAllowedSenderIp(ip ?: "", requireMatch)
+            nativeSetAllowedSenderIp(normalized, requireMatch)
         } catch (t: Throwable) {
             Log.w(TAG, "safeSetAllowedSenderIp failed: ${t.message}")
         }

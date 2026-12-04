@@ -274,8 +274,10 @@ class AudioStreamService : Service() {
             try { track.release() } catch (_: Exception) {}
             return null
         }
-        if (!btActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try { track.bufferSizeInFrames = framesPerBlock * 3 } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                track.bufferSizeInFrames = if (btActive) minOf(track.bufferCapacityInFrames, 4800) else framesPerBlock * 3
+            } catch (_: Exception) {}
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             track.addOnRoutingChangedListener({ router ->
@@ -306,11 +308,7 @@ class AudioStreamService : Service() {
 
                 val primePlayingTrackFifo: (AudioTrack, Boolean, Int) -> Unit = { targetTrack, isBt, blockFrames ->
                     val primeShorts = ShortArray(blockFrames * 2)
-                    val primeBlocks = if (isBt) {
-                        ((targetTrack.bufferSizeInFrames + blockFrames - 1) / blockFrames).coerceIn(4, 32)
-                    } else {
-                        1
-                    }
+                    val primeBlocks = if (isBt) 2 else 1
                     for (p in 0 until primeBlocks) {
                         if (audioTrackGeneration.get() != myGen || !audioTrackRunning || !isStreaming) break
                         val w = targetTrack.write(primeShorts, 0, primeShorts.size, AudioTrack.WRITE_BLOCKING)
@@ -384,7 +382,7 @@ class AudioStreamService : Service() {
                             }
                             continue
                         }
-                        if (!currentBt && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                             val nowMs = SystemClock.elapsedRealtime()
                             if (nowMs - lastTuneMs >= 250L) {
                                 lastTuneMs = nowMs
@@ -394,7 +392,8 @@ class AudioStreamService : Service() {
                                     if (u > lastUnderruns) {
                                         lastUnderruns = u
                                         val cur = tr.bufferSizeInFrames
-                                        val next = minOf(cur + framesPerBlock, tr.bufferCapacityInFrames)
+                                        val step = if (currentBt) framesPerBlock * 2 else framesPerBlock
+                                        val next = minOf(cur + step, tr.bufferCapacityInFrames)
                                         if (next > cur) tr.bufferSizeInFrames = next
                                     }
                                 }
@@ -620,7 +619,7 @@ class AudioStreamService : Service() {
                 pausedByHeadset = false
                 applyEffectiveMuteAndGain()
             }
-            scheduleDebouncedRouteSync(250L)
+            scheduleDebouncedRouteSync(60L)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
@@ -630,7 +629,7 @@ class AudioStreamService : Service() {
                 applyEffectiveMuteAndGain()
                 notifyStateChanged()
             }
-            scheduleDebouncedRouteSync(250L)
+            scheduleDebouncedRouteSync(60L)
         }
     }
 
@@ -656,7 +655,7 @@ class AudioStreamService : Service() {
                 "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED",
                 "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED" -> {
                     Log.i(TAG, "Bluetooth A2DP/LE Audio connection state changed")
-                    scheduleDebouncedRouteSync(250L)
+                    scheduleDebouncedRouteSync(60L)
                 }
             }
         }
