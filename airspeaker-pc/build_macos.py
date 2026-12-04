@@ -48,7 +48,7 @@ def resolve_app_version() -> str:
             return tag[1:]
     except Exception:
         pass
-    return "1.6.5"
+    return "1.6.6"
 
 
 def write_build_info() -> str:
