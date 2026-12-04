@@ -119,21 +119,26 @@ def test_silence_pacing() -> None:
             pass
 
         from protocol import build_silence_packet
+        from network import _HighResSleeper
 
         INTERVAL = 0.005
         DURATION = 1.0  # measure over 1 second
 
         count = 0
-        next_tick = time.monotonic()
-        end = time.monotonic() + DURATION
+        sleeper = _HighResSleeper()
+        try:
+            next_tick = time.monotonic()
+            end = time.monotonic() + DURATION
 
-        while time.monotonic() < end:
-            pkt = build_silence_packet(count)
-            count += 1
-            next_tick += INTERVAL
-            sleep_time = next_tick - time.monotonic()
-            if sleep_time > 0:
-                time.sleep(sleep_time)
+            while time.monotonic() < end:
+                pkt = build_silence_packet(count)
+                count += 1
+                next_tick += INTERVAL
+                sleep_time = next_tick - time.monotonic()
+                if sleep_time > 0:
+                    sleeper.sleep(sleep_time)
+        finally:
+            sleeper.close()
 
         try:
             ctypes.windll.winmm.timeEndPeriod(1)
